@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#EAE0C8" />
+  <meta name="color-scheme" content="light" />
+  <title>青嵐劍影・水墨仙俠試玩</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23F4ECD8'/%3E%3Crect x='6' y='6' width='52' height='52' rx='8' fill='none' stroke='%23B83B2E' stroke-width='3'/%3E%3Ctext x='32' y='43' text-anchor='middle' font-size='32' font-family='serif' fill='%23B83B2E'%3E壺%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&family=Noto+Serif+TC:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <div id="handheld-viewport" class="handheld-viewport">
+    <div id="game-stage" class="game-stage">
+      <!-- 主 2D 水墨舞台 Canvas（村莊探索與 ATB 戰鬥共用） -->
+      <canvas id="game-canvas" class="game-canvas"></canvas>
+
+      <!-- 左上角地點書法牌 -->
+      <header class="top-left-hud" aria-label="當前地點">
+        <div id="location-plaque" class="location-plaque">
+          <span class="plaque-seal" aria-hidden="true">境</span>
+          <span id="location-name" class="location-name">青嵐村</span>
+        </div>
+        <div id="party-mini-info" class="party-mini-info">
+          <span id="hud-silver">銀兩 180</span>
+          <span class="mini-sep">｜</span>
+          <span id="hud-pot-count">收妖 2</span>
+        </div>
+      </header>
+
+      <!-- 右上角系統工具（全螢幕與音效開關） -->
+      <div class="top-right-hud" aria-label="掌機功能鍵">
+        <button id="btn-audio" type="button" class="ink-tool-btn" aria-pressed="true" title="音效開關">
+          <span class="tool-seal">樂</span>
+          <span id="audio-label">音效開</span>
+        </button>
+        <button id="btn-fullscreen" type="button" class="ink-tool-btn" title="全螢幕模式">
+          <span class="tool-seal">屏</span>
+          <span id="fullscreen-label">全螢幕</span>
+        </button>
+      </div>
+
+      <!-- 水墨浮動拾取與狀態提示 -->
+      <div id="toast-layer" class="toast-layer" aria-live="polite"></div>
+
+      <!-- 探索用掌機虛擬控制層（半透明墨玉木紋，不遮擋視野） -->
+      <div id="controls-layer" class="controls-layer">
+        <!-- 左下角：8 方向虛擬搖桿（刻意內縮避開手機側邊返回手勢） -->
+        <div id="joystick-zone" class="joystick-zone" aria-label="方向搖桿">
+          <div id="joystick-base" class="joystick-base">
+            <div class="joystick-compass" aria-hidden="true">
+              <span class="c-n">北</span>
+              <span class="c-s">南</span>
+              <span class="c-w">西</span>
+              <span class="c-e">東</span>
+            </div>
+            <div id="joystick-knob" class="joystick-knob"></div>
+          </div>
+        </div>
+
+        <!-- 右下角：掌機經典雙鍵 A（查／談）與 B（壺／冊） -->
+        <div class="action-pad">
+          <button id="btn-b" type="button" class="pad-btn pad-btn-b" aria-label="開啟煉妖壺與隊伍狀態">
+            <span class="pad-key">B</span>
+            <span class="pad-label">壺／冊</span>
+          </button>
+          <button id="btn-a" type="button" class="pad-btn pad-btn-a" aria-label="調查或對話">
+            <span class="pad-key">A</span>
+            <span id="btn-a-label" class="pad-label">查／談</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 宣紙古卷對話視窗（探索與事件劇情用） -->
+      <section id="dialogue-box" class="dialogue-scroll" hidden aria-live="polite">
+        <div class="scroll-rod scroll-rod-left" aria-hidden="true"></div>
+        <div class="dialogue-inner">
+          <div id="dlg-portrait-wrap" class="dlg-portrait-wrap">
+            <canvas id="dlg-portrait-canvas" width="96" height="96" class="dlg-portrait-canvas"></canvas>
+            <img id="dlg-portrait-img" class="dlg-portrait-img" alt="" hidden />
+          </div>
+          <div class="dlg-content">
+            <div class="dlg-header">
+              <span id="dlg-speaker" class="dlg-speaker">村長陳伯</span>
+              <span id="dlg-hint" class="dlg-hint">點按畫面或 A 鍵繼續 ▾</span>
+            </div>
+            <p id="dlg-text" class="dlg-text"></p>
+            <div id="dlg-choices" class="dlg-choices" hidden></div>
+          </div>
+        </div>
+        <div class="scroll-rod scroll-rod-right" aria-hidden="true"></div>
+      </section>
+
+      <!-- ATB 戰鬥 HUD 層（僅在戰鬥模式顯示） -->
+      <section id="battle-hud" class="battle-hud" hidden aria-label="水墨戰鬥介面">
+        <!-- 招式書法大字橫幅 -->
+        <div id="battle-skill-banner" class="battle-skill-banner" hidden>
+          <span id="battle-skill-name" class="battle-skill-name">寒霜劍陣</span>
+          <span id="battle-skill-sub" class="battle-skill-sub">沈清霜・奇術</span>
+        </div>
+
+        <!-- 戰鬥訊息條 -->
+        <div id="battle-banner-msg" class="battle-banner-msg">幽篁竹林妖氣襲來！</div>
+
+        <!-- 水墨指令環（輪到我方行動時彈出） -->
+        <div id="battle-command-panel" class="battle-command-panel" hidden>
+          <div class="cmd-actor-title">
+            <span id="cmd-actor-seal" class="cmd-seal">陸</span>
+            <span id="cmd-actor-name">陸離 行動</span>
+          </div>
+          <div id="cmd-ring" class="cmd-ring">
+            <button type="button" class="cmd-btn cmd-attack" data-cmd="attack">攻擊</button>
+            <button type="button" class="cmd-btn cmd-skill" data-cmd="skill">奇術</button>
+            <button type="button" class="cmd-btn cmd-capture" data-cmd="capture">收妖</button>
+            <button type="button" class="cmd-btn cmd-item" data-cmd="item">物品</button>
+            <button type="button" class="cmd-btn cmd-defend" data-cmd="defend">防禦</button>
+          </div>
+          <!-- 次選單（選擇敵人目標或物品） -->
+          <div id="cmd-subpanel" class="cmd-subpanel" hidden></div>
+        </div>
+
+        <!-- 底部古卷隊伍狀態列（HP / MP / ATB） -->
+        <div id="battle-party-bar" class="battle-party-bar"></div>
+
+        <!-- 戰鬥結算捲軸 -->
+        <div id="battle-result-card" class="battle-result-card" hidden>
+          <h2 id="battle-result-title" class="battle-result-title">降妖功成</h2>
+          <p id="battle-result-desc" class="battle-result-desc"></p>
+          <button id="btn-battle-finish" type="button" class="ink-action-btn">重返青嵐村</button>
+        </div>
+      </section>
+    </div>
+
+    <!-- 手機直屏提示捲軸（全螢幕固定層，不受到 16:9 容器裁切） -->
+    <div id="portrait-overlay" class="portrait-overlay" hidden>
+      <div class="portrait-scroll-card">
+        <div class="portrait-seal">掌機水墨</div>
+        <h1 class="portrait-title">請將手機橫放，開啟掌機模式</h1>
+        <p class="portrait-desc">
+          本作致敬經典 16:9 橫屏水墨仙俠 RPG，橫向握持可獲得最佳青綠山水視野與雙手虛擬搖桿手感。
+        </p>
+        <button id="btn-portrait-override" type="button" class="ink-action-btn">仍要直屏預覽</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 宣紙捲軸選單彈窗：隊伍狀態 & 煉妖壺（按 B 鍵開啟） -->
+  <dialog id="menu-dialog" class="scroll-dialog" closedby="any" aria-labelledby="menu-dialog-title">
+    <div class="scroll-dialog-head">
+      <div class="scroll-tabs" role="tablist">
+        <button id="tab-btn-party" type="button" class="scroll-tab active" role="tab" aria-selected="true" data-tab="party">隊伍名錄</button>
+        <button id="tab-btn-pot" type="button" class="scroll-tab" role="tab" aria-selected="false" data-tab="pot">煉妖古壺</button>
+      </div>
+      <h1 id="menu-dialog-title" class="sr-only">隊伍與煉妖壺選單</h1>
+      <form method="dialog">
+        <button type="submit" class="scroll-close-btn" aria-label="關閉選單">收卷 ✕</button>
+      </form>
+    </div>
+
+    <div class="scroll-dialog-body">
+      <!-- 分頁 1：隊伍與好感度、行囊 -->
+      <div id="tab-panel-party" class="tab-panel">
+        <div id="party-cards-grid" class="party-cards-grid"></div>
+        <div class="scroll-section-box">
+          <h2 class="section-heading">行囊丹藥與護駕靈獸</h2>
+          <div id="inventory-list" class="inventory-list"></div>
+          <div id="guardian-list" class="guardian-list"></div>
+        </div>
+      </div>
+
+      <!-- 分頁 2：煉妖壺雙妖煉化 -->
+      <div id="tab-panel-pot" class="tab-panel" hidden>
+        <div class="pot-layout">
+          <div class="pot-roster-col">
+            <div class="pot-col-head">
+              <h2 class="section-heading">妖魔名冊（點選兩隻投入煉化）</h2>
+              <span id="pot-selected-hint" class="pot-selected-hint">已選 0 / 2</span>
+            </div>
+            <div id="demon-roster-list" class="demon-roster-list"></div>
+          </div>
+
+          <div class="pot-furnace-col">
+            <div class="pot-taiji-stage">
+              <canvas id="pot-taiji-canvas" width="180" height="180" class="pot-taiji-canvas"></canvas>
+              <div id="pot-slots" class="pot-slots">
+                <span id="pot-slot-1" class="pot-slot">陽位：空</span>
+                <span id="pot-slot-2" class="pot-slot">陰位：空</span>
+              </div>
+            </div>
+            <button id="btn-pot-fuse" type="button" class="ink-action-btn pot-fuse-btn" disabled>開壺雙妖煉化</button>
+            <div id="pot-result-log" class="pot-result-log">擇兩隻妖靈入壺，可煉成護駕靈獸或極品丹藥。</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

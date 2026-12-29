@@ -1,0 +1,4 @@
+{
+  "note": "將外部角色頭像 .webp（如 hero_normal.webp、shen_normal.webp、lin_normal.webp）放入此資料夾並加入 files 陣列即可優先載入；未放入時自動以精緻水墨 Q 版大頭特寫繪製。",
+  "files": []
+}
