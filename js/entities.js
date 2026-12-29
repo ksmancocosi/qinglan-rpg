@@ -567,9 +567,9 @@ export function drawChibiPortrait(ctx, charId, size = 96) {
 
   const entry = SPRITE_ENTRIES.get(charId);
   if (entry) {
-    // 裁切非透明區域的上半身特寫置中繪製
-    const cropH = entry.sh * 0.62;
-    const scale = Math.min((size * 0.94) / entry.sw, (size * 0.94) / cropH);
+    // 裁切非透明區域的頭肩上半身特寫置中繪製
+    const cropH = entry.sh * 0.52;
+    const scale = Math.max((size * 0.88) / entry.sw, (size * 0.96) / cropH);
     const dw = entry.sw * scale;
     const dh = entry.sh * scale;
     ctx.drawImage(
@@ -579,7 +579,7 @@ export function drawChibiPortrait(ctx, charId, size = 96) {
       entry.sw,
       entry.sh,
       (size - dw) * 0.5,
-      size * 0.05,
+      size * 0.03,
       dw,
       dh
     );
