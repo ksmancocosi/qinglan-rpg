@@ -225,7 +225,34 @@ export function createInitialGameState() {
 }
 
 /**
- * 繪製精緻多層水墨古風 Q 版精靈（含髮飾、寬袖漢服、陰影、4 方向表情與步態擺動）
+ * 外部去背厚塗角色精靈快取（優先讀取 ./assets/sprites/{id}.png）
+ */
+const SPRITE_IMAGES = new Map();
+const LAST_FACING_X = new Map();
+
+export async function loadCharacterSprites(ids = ['hero', 'shen', 'lin']) {
+  const tryLoad = (url) =>
+    new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = url;
+    });
+
+  await Promise.all(
+    ids.map(async (id) => {
+      const img = await tryLoad(`./assets/sprites/${id}.png`);
+      if (img && img.naturalWidth > 0) {
+        SPRITE_IMAGES.set(id, img);
+      }
+    })
+  );
+  return SPRITE_IMAGES;
+}
+
+/**
+ * 繪製精緻角色精靈：優先使用 ./assets/sprites/{id}.png（自動左右鏡像翻轉＋行走彈跳＋落地柔和陰影），
+ * 未放入圖片時優雅過渡至復古水墨厚塗 Q 版精靈
  */
 export function drawChibiSprite(ctx, charId, x, y, options = {}) {
   const style = CHAR_STYLES[charId] || CHAR_STYLES.hero;
@@ -234,17 +261,53 @@ export function drawChibiSprite(ctx, charId, x, y, options = {}) {
   const isMoving = Boolean(options.isMoving);
   const scale = options.scale || 1;
 
+  // 記住左右朝向，避免上下走動時鏡像抖動
+  if (dir === 'left') LAST_FACING_X.set(charId, -1);
+  else if (dir === 'right') LAST_FACING_X.set(charId, 1);
+  const facingX = options.facingX ?? LAST_FACING_X.get(charId) ?? 1;
+
+  const spriteImg = SPRITE_IMAGES.get(charId);
+  if (spriteImg) {
+    const bounce = isMoving
+      ? Math.abs(Math.sin(walkPhase * 9.5)) * 4.8
+      : Math.sin(walkPhase * 2.2) * 1.1;
+    const tilt = isMoving ? Math.sin(walkPhase * 9.5) * 0.045 : 0;
+    const targetH = 74 * scale;
+    const aspect = spriteImg.naturalWidth / Math.max(1, spriteImg.naturalHeight);
+    const targetW = targetH * aspect;
+
+    ctx.save();
+    ctx.translate(x, y);
+
+    // 腳底半透明橢圓柔和陰影（強化厚塗落地感）
+    const shadowScale = 1 - bounce * 0.025;
+    ctx.fillStyle = 'rgba(20, 18, 15, 0.42)';
+    ctx.beginPath();
+    ctx.ellipse(0, 2, 18 * scale * shadowScale, 6.5 * scale * shadowScale, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 輕微上下彈跳起伏與自動左右翻轉（假設原圖預設朝右，向左走時 mirror）
+    ctx.translate(0, -bounce);
+    ctx.rotate(tilt);
+    if (facingX < 0) {
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(spriteImg, -targetW * 0.5, -targetH + 4, targetW, targetH);
+    ctx.restore();
+    return;
+  }
+
   const swing = isMoving ? Math.sin(walkPhase * 9) : 0;
-  const bob = isMoving ? Math.abs(Math.sin(walkPhase * 9)) * 2.6 : Math.sin(walkPhase * 2.2) * 0.9;
+  const bob = isMoving ? Math.abs(Math.sin(walkPhase * 9)) * 3.2 : Math.sin(walkPhase * 2.2) * 1.0;
 
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(scale, scale);
 
-  // 1. 宣紙淡墨腳底陰影
-  ctx.fillStyle = 'rgba(31, 36, 40, 0.24)';
+  // 1. 強化落地感的腳底半透明橢圓柔和陰影
+  ctx.fillStyle = 'rgba(20, 18, 15, 0.42)';
   ctx.beginPath();
-  ctx.ellipse(0, 2, 14, 5.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 2, 16, 6.2, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.translate(0, -bob);
@@ -725,19 +788,31 @@ export function drawChibiPortrait(ctx, charId, size = 96) {
   ctx.closePath();
   ctx.fill();
 
-  // 放大繪製 Q 版上半身特寫
-  drawChibiSprite(ctx, charId, size * 0.5, size * 1.18, {
-    dir: 'down',
-    walkPhase: 0,
-    isMoving: false,
-    scale: size / 44
-  });
+  const spriteImg = SPRITE_IMAGES.get(charId);
+  if (spriteImg) {
+    // 若已放入去背厚塗精靈，自動裁切上半身特寫作為古風頭像
+    const sw = spriteImg.naturalWidth;
+    const sh = spriteImg.naturalHeight;
+    const cropH = sh * 0.66;
+    const scale = Math.max(size / sw, size / cropH) * 0.92;
+    const dw = sw * scale;
+    const dh = sh * scale;
+    ctx.drawImage(spriteImg, (size - dw) * 0.5, size * 0.04, dw, dh);
+  } else {
+    // 放大繪製 Q 版上半身特寫
+    drawChibiSprite(ctx, charId, size * 0.5, size * 1.18, {
+      dir: 'down',
+      walkPhase: 0,
+      isMoving: false,
+      scale: size / 44
+    });
+  }
 
   // 左上角微小印章點綴
-  ctx.fillStyle = 'rgba(184, 59, 46, 0.85)';
-  ctx.fillRect(size * 0.08, size * 0.08, size * 0.18, size * 0.18);
+  ctx.fillStyle = 'rgba(158, 47, 35, 0.88)';
+  ctx.fillRect(size * 0.07, size * 0.07, size * 0.2, size * 0.2);
   ctx.fillStyle = '#F4ECD8';
-  ctx.font = `700 ${Math.round(size * 0.12)}px serif`;
+  ctx.font = `700 ${Math.round(size * 0.13)}px serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(style.seal || '俠', size * 0.17, size * 0.175);
@@ -747,6 +822,9 @@ export function drawChibiPortrait(ctx, charId, size = 96) {
  * 產生角色頭像 DataURL（供戰鬥狀態列與隊伍卡片快速複用）
  */
 const portraitCache = new Map();
+export function clearPortraitCache() {
+  portraitCache.clear();
+}
 export function getPortraitDataUrl(charId, size = 72) {
   const key = `${charId}_${size}`;
   if (portraitCache.has(key)) return portraitCache.get(key);

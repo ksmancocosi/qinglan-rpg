@@ -31,8 +31,12 @@
         </div>
       </header>
 
-      <!-- 右上角系統工具（全螢幕與音效開關） -->
+      <!-- 右上角系統工具（除錯、音效開關與全螢幕） -->
       <div class="top-right-hud" aria-label="掌機功能鍵">
+        <button id="btn-debug" type="button" class="ink-tool-btn" aria-pressed="false" title="碰撞除錯與座標對齊模式（?debug=1）">
+          <span class="tool-seal">陣</span>
+          <span id="debug-label">除錯</span>
+        </button>
         <button id="btn-audio" type="button" class="ink-tool-btn" aria-pressed="true" title="音效開關">
           <span class="tool-seal">樂</span>
           <span id="audio-label">音效開</span>
@@ -41,6 +45,11 @@
           <span class="tool-seal">屏</span>
           <span id="fullscreen-label">全螢幕</span>
         </button>
+      </div>
+
+      <!-- 碰撞除錯座標即時顯示條 -->
+      <div id="debug-coord-bar" class="debug-coord-bar" hidden>
+        除錯模式：點按地圖任一處顯示 (x, y) 座標
       </div>
 
       <!-- 水墨浮動拾取與狀態提示 -->

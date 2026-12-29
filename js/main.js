@@ -3,7 +3,12 @@
  */
 
 import { InkAudio } from './audio.js';
-import { createInitialGameState, PartyTrailFollower } from './entities.js';
+import {
+  createInitialGameState,
+  PartyTrailFollower,
+  loadCharacterSprites,
+  clearPortraitCache
+} from './entities.js';
 import { QinglanVillageMap } from './map.js';
 import { InkBattleSystem } from './battle.js';
 import { InkUI } from './ui.js';
@@ -16,6 +21,9 @@ class QinglanRPGApp {
     this.btnA = document.getElementById('btn-a');
     this.btnALabel = document.getElementById('btn-a-label');
     this.btnB = document.getElementById('btn-b');
+    this.btnDebug = document.getElementById('btn-debug');
+    this.debugLabel = document.getElementById('debug-label');
+    this.debugCoordBar = document.getElementById('debug-coord-bar');
     this.joyZone = document.getElementById('joystick-zone');
     this.joyKnob = document.getElementById('joystick-knob');
 
@@ -26,6 +34,7 @@ class QinglanRPGApp {
     this.mode = 'explore'; // 'explore' | 'battle'
     this.time = 0;
     this.portalCooldown = 0;
+    this.debugMode = false;
 
     // 水墨暈染轉場效果
     this.transition = null; // { phase: 'in'|'out', progress: 0..1, onMid }
@@ -33,7 +42,7 @@ class QinglanRPGApp {
     this.state = createInitialGameState();
     this.audio = new InkAudio();
     this.map = new QinglanVillageMap();
-    this.partyFollower = new PartyTrailFollower(350, 555);
+    this.partyFollower = new PartyTrailFollower(460, 576);
     this.camX = 0;
     this.camY = 0;
 
@@ -57,6 +66,13 @@ class QinglanRPGApp {
     } catch {
       // 無外部頭像清單時使用水墨 Q 版特寫繪製
     }
+
+    // 並行載入手繪青嵐村底圖（.webp -> .png -> .jpg）與去背厚塗角色精靈
+    await Promise.all([
+      this.map.loadBackgroundImage(),
+      loadCharacterSprites(['hero', 'shen', 'lin'])
+    ]);
+    clearPortraitCache();
 
     this.ui = new InkUI({
       state: this.state,
@@ -92,6 +108,12 @@ class QinglanRPGApp {
     this._resize();
     window.addEventListener('resize', () => this._resize());
 
+    // 支援 URL 參數 ?debug=1 自動開啟碰撞除錯模式
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('debug') === '1') {
+      this._setDebugMode(true);
+    }
+
     // 初始鏡頭對齊主角
     this._snapCamera();
 
@@ -101,6 +123,23 @@ class QinglanRPGApp {
     }, 350);
 
     this._startLoop();
+  }
+
+  _setDebugMode(on) {
+    this.debugMode = Boolean(on);
+    this.map.setDebugMode(this.debugMode);
+    if (this.btnDebug) {
+      this.btnDebug.setAttribute('aria-pressed', String(this.debugMode));
+    }
+    if (this.debugLabel) {
+      this.debugLabel.textContent = this.debugMode ? '除錯開' : '除錯';
+    }
+    if (this.debugCoordBar) {
+      this.debugCoordBar.hidden = !this.debugMode;
+      if (this.debugMode) {
+        this.debugCoordBar.textContent = `除錯模式（底圖 ${this.map.width}x${this.map.height}）：點按地圖顯示 (x, y) 座標`;
+      }
+    }
   }
 
   _resize() {
@@ -149,7 +188,7 @@ class QinglanRPGApp {
       this.keys.delete(e.key.toLowerCase());
     });
 
-    // 掌機 A / B 圓鍵
+    // 掌機 A / B 圓鍵與右上碰撞除錯鍵
     this.btnA.addEventListener('click', () => {
       this.audio.unlock();
       this._handleButtonA();
@@ -159,9 +198,14 @@ class QinglanRPGApp {
       if (this.mode !== 'explore' || this.ui.dialogueActive) return;
       this.ui.openMenu('party');
     });
+    this.btnDebug?.addEventListener('click', () => {
+      this.audio.unlock();
+      this.audio.playJadeChime(7);
+      this._setDebugMode(!this.debugMode);
+    });
 
-    // 左下角 8 方向虛擬搖桿
-    const maxRadius = 34;
+    // 左下角 8 方向虛擬搖桿（限制在 100px 內圈內移動，絕不遮擋外圈北／南／東／西字樣）
+    const maxRadius = 28;
     const updateJoystick = (clientX, clientY) => {
       const rect = this.joyZone.getBoundingClientRect();
       const cx = rect.left + rect.width * 0.5;
@@ -208,7 +252,7 @@ class QinglanRPGApp {
     this.joyZone.addEventListener('pointerup', resetJoy);
     this.joyZone.addEventListener('pointercancel', resetJoy);
 
-    // 點擊地圖地面自動尋路走過去
+    // 點擊地圖地面自動尋路走過去（除錯模式同步印出地圖座標 x, y）
     this.canvas.addEventListener('pointerdown', (e) => {
       this.audio.unlock();
       if (this.mode !== 'explore' || this.ui.dialogueActive || this.ui.isMenuOpen() || this.transition) return;
@@ -218,6 +262,17 @@ class QinglanRPGApp {
       const sy = e.clientY - rect.top;
       const wx = sx + this.camX;
       const wy = sy + this.camY;
+
+      if (this.debugMode) {
+        const rx = Math.round(wx);
+        const ry = Math.round(wy);
+        const walkable = this.map.isWalkable(rx, ry);
+        this.map.setDebugPin(rx, ry);
+        console.log(`[QinglanMap Debug] 地圖座標: (${rx}, ${ry}) | ${walkable ? '可通行' : '障礙區'}`);
+        if (this.debugCoordBar) {
+          this.debugCoordBar.textContent = `座標 (x: ${rx}, y: ${ry}) ｜ 底圖 ${this.map.width}x${this.map.height} ｜ ${walkable ? '可通行' : '障礙區'}`;
+        }
+      }
 
       // 檢查是否剛好點擊了某個可互動對象
       const clickedTarget = this._findClickedInteractable(wx, wy);
@@ -454,8 +509,8 @@ class QinglanRPGApp {
       this.controlsLayer.classList.remove('hidden');
       this.ui.setLocationName('青嵐村');
       this.ui.syncTopHud();
-      // 將主角移回村口光環稍左側並設冷卻，避免立即重進戰鬥
-      this.partyFollower.resetPosition(1345, 555);
+      // 將主角移回幽篁竹林石板路入口前並設冷卻，避免立即重進戰鬥
+      this.partyFollower.resetPosition(1360, 445);
       this.portalCooldown = 2.0;
       this._snapCamera();
       if (outcome?.won) {
