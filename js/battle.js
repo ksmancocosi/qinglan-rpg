@@ -11,6 +11,11 @@ import {
   drawDemonSprite,
   getPortraitDataUrl
 } from './entities.js';
+import {
+  SUMMON_CATALOG,
+  LIMIT_BREAKS,
+  SummonCutsceneEngine
+} from './summon.js';
 
 export class InkBattleSystem {
   constructor({ state, audio, hudEls, onBattleEnd }) {
@@ -27,6 +32,10 @@ export class InkBattleSystem {
     this.shakeTime = 0;
     this.shakeMag = 0;
     this.dimAlpha = 0; // 施展奇術時的戲劇性水墨聚光微暗
+
+    // FF7 風格全螢幕召喚獸過場＆極限技切入引擎
+    this.cutscene = new SummonCutsceneEngine();
+    this.cutscene.preload();
 
     // 手繪幽篁竹林戰場背景
     this.bgImage = null;
@@ -82,6 +91,11 @@ export class InkBattleSystem {
       this.audio.playJadeChime(8);
       this.endBattle();
     });
+
+    this.els.btnSkipCutscene?.addEventListener('click', () => {
+      this.audio.playJadeChime(9);
+      this.cutscene.skip();
+    });
   }
 
   startBattle() {
@@ -99,6 +113,8 @@ export class InkBattleSystem {
     this.fxParticles = [];
     this.fxTexts = [];
     this.potAnim = null;
+    this.cutscene.skip();
+    this.cutscene.preload();
 
     const guardianAtkBonus = (this.state.guardians?.length || 0) * 4;
 
@@ -114,6 +130,7 @@ export class InkBattleSystem {
       def: p.def,
       speed: p.speed,
       atb: 28 + idx * 18,
+      limit: 55 + idx * 15, // FF7 極限劍意值（0..100，滿 100 攻擊鍵變身極限技）
       defending: false,
       offsetX: 0,
       offsetY: 0,
@@ -150,16 +167,20 @@ export class InkBattleSystem {
     });
 
     this.els.hud.hidden = false;
+    this.els.bannerMsg.hidden = false;
+    this.els.partyBar.hidden = false;
     this.els.cmdPanel.hidden = true;
     this.els.subPanel.hidden = true;
     this.els.resultCard.hidden = true;
     this.els.skillBanner.hidden = true;
-    this._setBanner('幽篁竹林妖氣襲來！墨影狐妖與竹林山魈現身！');
+    if (this.els.btnSkipCutscene) this.els.btnSkipCutscene.hidden = true;
+    this._setBanner('幽篁竹林妖氣襲來！可施展「奇術」、「召喚」古獸或蓄滿極限劍意！');
     this._renderPartyBar();
     this.audio.startAmbient('battle');
   }
 
   endBattle() {
+    this.cutscene.skip();
     for (const a of this.allies) {
       a.ref.hp = Math.max(1, Math.round(a.hp));
       a.ref.mp = Math.max(0, Math.round(a.mp));
@@ -195,6 +216,11 @@ export class InkBattleSystem {
     this.lastW = w;
     this.lastH = h;
     this.time += dt;
+
+    if (this.cutscene.isActive()) {
+      this.cutscene.update(dt);
+      return;
+    }
 
     if (this.shakeTime > 0) this.shakeTime = Math.max(0, this.shakeTime - dt);
     if (this.dimAlpha > 0 && this.phase !== 'anim') {
@@ -300,13 +326,27 @@ export class InkBattleSystem {
     ally.defending = false;
     ally.actionPose = 'idle';
     const style = CHAR_STYLES[ally.id];
+    const limitReady = ally.limit >= 100;
+    const limitMeta = LIMIT_BREAKS[ally.id];
+
+    const attackBtn = this.els.cmdRing.querySelector('[data-cmd="attack"]');
+    if (attackBtn) {
+      attackBtn.textContent = limitReady ? '極限技' : '攻擊';
+      attackBtn.classList.toggle('cmd-limit-ready', limitReady);
+    }
 
     this.els.cmdSeal.textContent = style.seal;
-    this.els.cmdActorName.textContent = `${ally.name} 行動（奇術：${style.skill.name} ${style.skill.mp}靈）`;
+    this.els.cmdActorName.textContent = limitReady
+      ? `${ally.name} 劍意圓滿！（極限：${limitMeta.name}）`
+      : `${ally.name} 行動（奇術：${style.skill.name} ${style.skill.mp}靈）`;
     this.els.subPanel.hidden = true;
     this.els.subPanel.innerHTML = '';
     this.els.cmdPanel.hidden = false;
-    this._setBanner(`輪到 ${ally.name} 出手，請下達水墨指令！`);
+    this._setBanner(
+      limitReady
+        ? `${ally.name} 極限劍意已滿！點擊「極限技」施展奧義「${limitMeta.name}」！`
+        : `輪到 ${ally.name} 出手，可攻擊、奇術或「召喚」上古靈獸！`
+    );
     this._renderPartyBar();
   }
 
@@ -320,6 +360,7 @@ export class InkBattleSystem {
       ally.defending = true;
       ally.actionPose = 'defend';
       ally.mp = Math.min(ally.maxMp, ally.mp + 8);
+      ally.limit = Math.min(100, ally.limit + 12);
       ally.atb = 0;
       const pos = this._getAllyPos(ally.slotIdx);
       this.fxRings.push({ x: pos.x, y: pos.y - 10, maxR: 52, color: '#3B6E68', life: 0.45, maxLife: 0.45 });
@@ -333,6 +374,10 @@ export class InkBattleSystem {
     }
 
     if (cmd === 'attack') {
+      if (ally.limit >= 100) {
+        this._executeLimitBreak(ally);
+        return;
+      }
       if (aliveEnemies.length === 1) {
         this._executeAttack(ally, aliveEnemies[0]);
       } else {
@@ -360,6 +405,11 @@ export class InkBattleSystem {
       return;
     }
 
+    if (cmd === 'summon') {
+      this._showSummonSubpanel(ally);
+      return;
+    }
+
     if (cmd === 'capture') {
       this._showTargetSubpanel(
         '發動「煉妖壺・收妖」— 選擇目標',
@@ -373,6 +423,184 @@ export class InkBattleSystem {
     if (cmd === 'item') {
       this._showItemSubpanel(ally);
     }
+  }
+
+  _showSummonSubpanel(ally) {
+    const hasPhoenixGuardian = (this.state.guardians || []).some((g) => g.name.includes('青鸞'));
+    this.els.subPanel.innerHTML = `<div style="font-size:11.5px;color:#5A3F29;font-weight:700;">選擇上古水墨召喚獸（全螢幕奧義動畫）</div>`;
+
+    for (const s of Object.values(SUMMON_CATALOG)) {
+      const canAfford = ally.mp >= s.mp;
+      const bonusTag = s.id === 'phoenix' && hasPhoenixGuardian ? '・護駕+20%' : '';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'sub-choice-btn summon-choice';
+      if (!canAfford) btn.style.opacity = '0.52';
+      btn.innerHTML = `<span>【${s.name}】${s.title}${bonusTag}</span><span style="font-size:11px;">${s.mp} 靈力</span>`;
+      btn.addEventListener('click', () => {
+        if (ally.mp < s.mp) {
+          this._setBanner(`${ally.name} 靈力不足（召喚「${s.name}」需 ${s.mp} 靈力）！`);
+          this.audio.playHit();
+          return;
+        }
+        this.els.subPanel.hidden = true;
+        this._executeSummon(ally, s.id);
+      });
+      this.els.subPanel.appendChild(btn);
+    }
+
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'sub-cancel-btn';
+    cancel.textContent = '返回';
+    cancel.addEventListener('click', () => {
+      this.els.subPanel.hidden = true;
+    });
+    this.els.subPanel.appendChild(cancel);
+    this.els.subPanel.hidden = false;
+  }
+
+  /**
+   * FF7 風格全螢幕召喚獸過場演出：
+   * 收起戰鬥介面 → 顯示「略過過場」 → 播放 3.35 秒全螢幕水墨運鏡動畫 → 返回戰場降下多段全體毀滅打擊
+   */
+  async _executeSummon(ally, summonId) {
+    this.phase = 'anim';
+    const meta = SUMMON_CATALOG[summonId] || SUMMON_CATALOG.phoenix;
+    ally.mp = Math.max(0, ally.mp - meta.mp);
+    ally.atb = 0;
+    ally.limit = Math.min(100, ally.limit + 15);
+    ally.actionPose = 'cast';
+
+    this.els.cmdPanel.hidden = true;
+    this.els.subPanel.hidden = true;
+    this.els.bannerMsg.hidden = true;
+    this.els.partyBar.hidden = true;
+    if (this.els.btnSkipCutscene) this.els.btnSkipCutscene.hidden = false;
+
+    this.audio.playSummonFanfare();
+    await this.cutscene.playSummon(meta.id, ally.name);
+
+    // 過場結束，恢復戰場介面並降下震撼全體連擊傷害
+    if (this.els.btnSkipCutscene) this.els.btnSkipCutscene.hidden = true;
+    this.els.bannerMsg.hidden = false;
+    this.els.partyBar.hidden = false;
+    this._renderPartyBar();
+    this._setBanner(`${meta.chant}`);
+
+    const aliveEnemies = this.enemies.filter((e) => e.alive);
+    const hasPhoenixGuardian = meta.id === 'phoenix' && (this.state.guardians || []).some((g) => g.name.includes('青鸞'));
+    const bonusMult = hasPhoenixGuardian ? 1.2 : 1.0;
+
+    if (meta.id === 'sword') {
+      this.fxFrostArray = { x: this.lastW * 0.24, y: this.lastH * 0.63, elapsed: 0, duration: 1.2 };
+      for (let i = 0; i < 12; i++) {
+        const target = aliveEnemies[i % Math.max(1, aliveEnemies.length)];
+        if (!target) break;
+        const ePos = this._getEnemyPos(target.slotIdx);
+        const jx = (Math.random() - 0.5) * 76;
+        const jy = (Math.random() - 0.5) * 32;
+        this.fxSwords.push({
+          sx: ePos.x + jx + 125,
+          sy: -45 - Math.random() * 65,
+          tx: ePos.x + jx,
+          ty: ePos.y + jy,
+          delay: i * 0.045,
+          progress: 0,
+          impacted: false
+        });
+      }
+    }
+
+    const hits = meta.hits || 3;
+    for (let h = 0; h < hits; h++) {
+      this.audio.playSlash();
+      this.triggerShake(11 + h * 2, 0.26);
+      for (const e of aliveEnemies) {
+        if (!e.alive) continue;
+        const ePos = this._getEnemyPos(e.slotIdx);
+        e.actionPose = 'hurt';
+        const perHit = Math.round((ally.atk * meta.power * bonusMult * (0.94 + Math.random() * 0.16)) / hits);
+        this._spawnBrushSlash(
+          ePos.x + (Math.random() - 0.5) * 24,
+          ePos.y - 46 + (Math.random() - 0.5) * 18,
+          meta.accentColor,
+          meta.goldColor,
+          1.45,
+          -0.85 + h * 0.55
+        );
+        this._spawnImpactBurst(ePos.x, ePos.y - 46, h % 2 === 0 ? meta.goldColor : meta.accentColor, 14);
+        this.fxRings.push({ x: ePos.x, y: ePos.y - 12, maxR: 96, color: meta.goldColor, life: 0.48, maxLife: 0.48 });
+        this._damageEnemy(e, perHit, h === hits - 1 ? '#B83B2E' : '#1F2428');
+        this._tweenUnit(e, -22, -4, 75).then(() => this._tweenUnit(e, 0, 0, 120));
+      }
+      await this._wait(190);
+    }
+
+    for (const e of aliveEnemies) e.actionPose = 'idle';
+    await this._wait(360);
+    ally.actionPose = 'idle';
+    this._finishActionTurn();
+  }
+
+  /**
+   * FF7 風格極限技（Limit Break）：
+   * 滿 100 劍意釋放，先播斜切水墨特寫橫幅，再發動角色專屬華麗終結奧義
+   */
+  async _executeLimitBreak(ally) {
+    this.phase = 'anim';
+    const meta = LIMIT_BREAKS[ally.id] || LIMIT_BREAKS.hero;
+    ally.limit = 0;
+    ally.atb = 0;
+    ally.actionPose = 'cast';
+    this.els.cmdPanel.hidden = true;
+    this.els.subPanel.hidden = true;
+    this._renderPartyBar();
+
+    this.audio.playLimitBreak();
+    await this.cutscene.playLimitCutIn(ally.id, meta);
+
+    this.dimAlpha = 0.34;
+    this._setBanner(`${ally.name} 釋放極限奧義「${meta.name}」！`);
+    const aliveEnemies = this.enemies.filter((e) => e.alive);
+
+    if (meta.type === 'heal_and_damage') {
+      // 林小桃「青蓮仙域」：全隊氣血圓滿＋水墨青蓮衝擊全體敵妖
+      this.audio.playHeal();
+      this.fxLotus = { x: this.lastW * 0.76, y: this.lastH * 0.62, elapsed: 0, duration: 1.35 };
+      for (const m of this.allies) {
+        m.hp = m.maxHp;
+        const mPos = this._getAllyPos(m.slotIdx);
+        this._spawnLotusPetals(mPos.x, mPos.y - 26, 16);
+        this._spawnFloatingTextForAlly(m, '全滿！', '#2F7A5D');
+      }
+      this._renderPartyBar();
+      await this._wait(320);
+    }
+
+    const hits = meta.hits || 4;
+    for (let h = 0; h < hits; h++) {
+      this.audio.playSlash();
+      this.triggerShake(10 + h * 1.5, 0.22);
+      for (const e of aliveEnemies) {
+        if (!e.alive) continue;
+        const ePos = this._getEnemyPos(e.slotIdx);
+        e.actionPose = 'hurt';
+        const dmg = Math.round((ally.atk * meta.power * (0.95 + Math.random() * 0.16)) / hits);
+        this._spawnBrushSlash(ePos.x, ePos.y - 46, meta.accent, meta.color, 1.35 + h * 0.08, -0.9 + h * 0.45);
+        this._spawnImpactBurst(ePos.x, ePos.y - 46, meta.accent, 11);
+        this.fxRings.push({ x: ePos.x, y: ePos.y - 10, maxR: 88, color: meta.color, life: 0.42, maxLife: 0.42 });
+        this._damageEnemy(e, dmg, h === hits - 1 ? '#B83B2E' : meta.color);
+        this._tweenUnit(e, -18, -3, 65).then(() => this._tweenUnit(e, 0, 0, 110));
+      }
+      await this._wait(145);
+    }
+
+    for (const e of aliveEnemies) e.actionPose = 'idle';
+    await this._wait(340);
+    ally.actionPose = 'idle';
+    this.dimAlpha = 0;
+    this._finishActionTurn();
   }
 
   _showTargetSubpanel(title, enemies, onPick, showCaptureRate = false) {
@@ -476,6 +704,7 @@ export class InkBattleSystem {
     enemy.actionPose = 'idle';
 
     // 4. 輕功躍回原陣位
+    ally.limit = Math.min(100, ally.limit + 20);
     ally.actionPose = 'dash';
     await this._tweenUnit(ally, 0, 0, 200, true);
     ally.actionPose = 'idle';
@@ -494,6 +723,7 @@ export class InkBattleSystem {
     const style = CHAR_STYLES[ally.id];
     const skill = style.skill;
     ally.mp = Math.max(0, ally.mp - skill.mp);
+    ally.limit = Math.min(100, ally.limit + 18);
     ally.atb = 0;
     this._renderPartyBar();
 
@@ -739,6 +969,7 @@ export class InkBattleSystem {
     const raw = enemy.atk * (0.9 + Math.random() * 0.24) - target.def * 0.4;
     const dmg = Math.max(5, Math.round(target.defending ? raw * 0.5 : raw));
     target.hp = Math.max(0, target.hp - dmg);
+    target.limit = Math.min(100, target.limit + 28);
     target.hitFlash = 1;
     target.actionPose = target.defending ? 'defend' : 'hurt';
 
@@ -949,14 +1180,16 @@ export class InkBattleSystem {
         const hpPct = Math.round((a.hp / a.maxHp) * 100);
         const mpPct = Math.round((a.mp / a.maxMp) * 100);
         const atbPct = Math.round(a.atb);
+        const limitPct = Math.round(a.limit);
         const isActive = idx === this.activeAllyIndex;
+        const limitReady = a.limit >= 100;
         return `
-          <div class="bp-card ${isActive ? 'active-turn' : ''} ${a.hp <= 0 ? 'ko' : ''}" data-ally-idx="${idx}">
+          <div class="bp-card ${isActive ? 'active-turn' : ''} ${limitReady ? 'limit-ready' : ''} ${a.hp <= 0 ? 'ko' : ''}" data-ally-idx="${idx}">
             <img class="bp-avatar" src="${getPortraitDataUrl(a.id, 64)}" alt="${a.name}" />
             <div class="bp-stats">
               <div class="bp-name-row">
                 <span>${a.name}</span>
-                <span style="color:#7A583B;font-size:11px;">Lv.${a.ref.level}</span>
+                <span style="color:${limitReady ? '#B83B2E' : '#7A583B'};font-size:10.5px;">${limitReady ? '極限就緒' : `Lv.${a.ref.level}`}</span>
               </div>
               <div class="bp-bar-row">
                 <span>體</span>
@@ -971,6 +1204,8 @@ export class InkBattleSystem {
               <div class="bp-bar-row">
                 <span>行</span>
                 <div class="bp-track"><div class="bp-fill-atb" data-atb-idx="${idx}" style="width:${atbPct}%"></div></div>
+                <span>極</span>
+                <div class="bp-track"><div class="bp-fill-limit" data-limit-idx="${idx}" style="width:${limitPct}%"></div></div>
               </div>
             </div>
           </div>
@@ -983,6 +1218,8 @@ export class InkBattleSystem {
     this.allies.forEach((a, idx) => {
       const bar = this.els.partyBar.querySelector(`[data-atb-idx="${idx}"]`);
       if (bar) bar.style.width = `${Math.round(a.atb)}%`;
+      const lBar = this.els.partyBar.querySelector(`[data-limit-idx="${idx}"]`);
+      if (lBar) lBar.style.width = `${Math.round(a.limit)}%`;
     });
   }
 
@@ -1092,8 +1329,8 @@ export class InkBattleSystem {
             dir: 'left',
             facingX: -1,
             instantFacing: true,
-            walkPhase: this.time * 1.15,
-            isMoving: false,
+            walkPhase: this.time * (a.actionPose === 'dash' ? 1.2 : 1.0),
+            isMoving: a.actionPose === 'dash',
             actionPose: a.actionPose,
             hitFlash: a.hitFlash,
             scale: 1.08
@@ -1204,6 +1441,11 @@ export class InkBattleSystem {
     }
 
     ctx.restore();
+
+    // 11. FF7 風格全螢幕召喚獸過場動畫／極限技斜切特寫（置於最上層，不受戰場微震影響）
+    if (this.cutscene.isActive()) {
+      this.cutscene.render(ctx, w, h);
+    }
   }
 
   _drawFrostBaguaArray(ctx, fx) {

@@ -675,21 +675,49 @@ body {
   letter-spacing: 0.15em;
 }
 
-/* 水墨指令環（置於戰場中下方，不遮擋左右敵我精靈） */
+/* 全螢幕召喚過場「略過過場」按鈕 */
+.skip-cutscene-btn {
+  position: absolute;
+  top: 48px;
+  right: max(env(safe-area-inset-right, 0px) + 14px, 16px);
+  z-index: 48;
+  pointer-events: auto;
+  padding: 5px 13px;
+  border-radius: 999px;
+  border: 1.5px solid var(--antique-gold);
+  background: rgba(244, 236, 216, 0.92);
+  color: var(--ink-dark);
+  font-family: var(--font-serif);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  box-shadow: 0 3px 12px rgba(20, 16, 12, 0.42);
+}
+
+.skip-cutscene-btn[hidden] {
+  display: none;
+}
+
+.skip-cutscene-btn:active {
+  transform: scale(0.95);
+}
+
+/* FF7 風格水墨指令面板（3×2 格狀，單手好按且不遮擋左右精靈） */
 .battle-command-panel {
   position: absolute;
   left: 50%;
-  bottom: 96px;
+  bottom: 102px;
   transform: translateX(-50%);
   z-index: 28;
   pointer-events: auto;
-  padding: 9px 12px;
-  border-radius: 12px;
+  padding: 8px 11px;
+  border-radius: 10px;
   background: rgba(244, 236, 216, 0.96);
   border: 2px solid var(--wood-base);
-  box-shadow: 0 8px 22px rgba(31, 36, 40, 0.32);
-  min-width: 260px;
-  max-width: min(90vw, 350px);
+  box-shadow: 0 8px 22px rgba(31, 36, 40, 0.34);
+  min-width: 248px;
+  max-width: min(90vw, 336px);
 }
 
 .battle-command-panel[hidden] {
@@ -700,8 +728,8 @@ body {
   display: flex;
   align-items: center;
   gap: 7px;
-  margin-bottom: 8px;
-  font-size: 13px;
+  margin-bottom: 7px;
+  font-size: 12.5px;
   font-weight: 700;
   color: var(--wood-dark);
 }
@@ -719,13 +747,13 @@ body {
 
 .cmd-ring {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 6px;
 }
 
 .cmd-btn {
-  padding: 8px 4px;
-  border-radius: 8px;
+  padding: 7px 6px;
+  border-radius: 7px;
   border: 1.5px solid var(--wood-base);
   background: var(--paper-base);
   color: var(--ink-dark);
@@ -733,13 +761,38 @@ body {
   font-size: 13px;
   font-weight: 700;
   cursor: pointer;
-  transition: transform 0.1s ease, background-color 0.15s ease;
+  transition: transform 0.1s ease, background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .cmd-btn:hover {
   background: var(--jade-deep);
   color: var(--paper-light);
   border-color: var(--jade-deep);
+}
+
+.cmd-btn.cmd-summon {
+  border-color: var(--antique-gold);
+  background: linear-gradient(180deg, #F6EBD0 0%, #E7D3A3 100%);
+  color: #5A3B14;
+}
+
+.cmd-btn.cmd-summon:hover {
+  background: var(--antique-gold);
+  color: var(--paper-light);
+  border-color: #8A6522;
+}
+
+.cmd-btn.cmd-limit-ready {
+  border-color: var(--cinnabar-dark);
+  background: linear-gradient(135deg, #B83B2E 0%, #C88A2E 100%);
+  color: #FAF3E3;
+  box-shadow: 0 0 0 2px rgba(184, 59, 46, 0.25);
+  animation: limitPulse 1.15s ease-in-out infinite;
+}
+
+@keyframes limitPulse {
+  0%, 100% { filter: brightness(1); transform: scale(1); }
+  50% { filter: brightness(1.1); transform: scale(1.03); }
 }
 
 .cmd-btn.cmd-capture {
@@ -783,10 +836,21 @@ body {
   font-size: 12.5px;
   font-weight: 700;
   cursor: pointer;
+  text-align: left;
 }
 
 .sub-choice-btn:hover {
   background: var(--jade-deep);
+  color: var(--paper-light);
+}
+
+.sub-choice-btn.summon-choice {
+  border-color: var(--antique-gold);
+  background: #F6ECD6;
+}
+
+.sub-choice-btn.summon-choice:hover {
+  background: #8A6522;
   color: var(--paper-light);
 }
 
@@ -801,12 +865,12 @@ body {
   cursor: pointer;
 }
 
-/* 戰鬥底部古卷狀態列 */
+/* 戰鬥底部古卷狀態列（含 HP / MP / ATB / 極限劍意） */
 .battle-party-bar {
   position: absolute;
   left: 12px;
   right: 12px;
-  bottom: 10px;
+  bottom: 8px;
   z-index: 25;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -814,11 +878,16 @@ body {
   pointer-events: auto;
 }
 
+.battle-party-bar[hidden],
+.battle-banner-msg[hidden] {
+  display: none;
+}
+
 .bp-card {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 9px;
+  padding: 5px 8px;
   border-radius: 8px;
   background: rgba(244, 236, 216, 0.94);
   border: 1.5px solid var(--wood-base);
@@ -832,13 +901,18 @@ body {
   box-shadow: 0 6px 16px rgba(184, 59, 46, 0.28);
 }
 
+.bp-card.limit-ready {
+  border-color: var(--antique-gold);
+  box-shadow: 0 0 0 2px rgba(184, 59, 46, 0.28), 0 4px 12px rgba(31, 36, 40, 0.24);
+}
+
 .bp-card.ko {
   opacity: 0.55;
 }
 
 .bp-avatar {
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
   border-radius: 50%;
   border: 1.5px solid var(--wood-base);
   background: var(--paper-base);
@@ -850,14 +924,14 @@ body {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 .bp-name-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
 }
 
@@ -865,12 +939,13 @@ body {
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 10px;
+  font-size: 9.5px;
+  line-height: 1.1;
 }
 
 .bp-track {
   flex: 1;
-  height: 6px;
+  height: 5px;
   border-radius: 999px;
   background: rgba(31, 36, 40, 0.14);
   overflow: hidden;
@@ -879,6 +954,11 @@ body {
 .bp-fill-hp { height: 100%; background: var(--cinnabar); transition: width 0.2s ease; }
 .bp-fill-mp { height: 100%; background: var(--jade-deep); transition: width 0.2s ease; }
 .bp-fill-atb { height: 100%; background: var(--antique-gold); }
+.bp-fill-limit {
+  height: 100%;
+  background: linear-gradient(90deg, #B68C3E 0%, #B83B2E 100%);
+  transition: width 0.25s ease;
+}
 
 /* 戰鬥結算捲軸 */
 .battle-result-card {

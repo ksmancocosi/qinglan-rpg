@@ -114,10 +114,13 @@
           <span id="battle-skill-sub" class="battle-skill-sub">沈清霜・奇術</span>
         </div>
 
+        <!-- 召喚過場略過鍵（全螢幕召喚獸動畫時顯示） -->
+        <button id="btn-skip-cutscene" type="button" class="skip-cutscene-btn" hidden>略過過場 ⏭</button>
+
         <!-- 戰鬥訊息條 -->
         <div id="battle-banner-msg" class="battle-banner-msg">幽篁竹林妖氣襲來！</div>
 
-        <!-- 水墨指令環（輪到我方行動時彈出） -->
+        <!-- FF7 風格水墨指令環（輪到我方行動時彈出：滿劍意時攻擊變身極限技） -->
         <div id="battle-command-panel" class="battle-command-panel" hidden>
           <div class="cmd-actor-title">
             <span id="cmd-actor-seal" class="cmd-seal">陸</span>
@@ -126,15 +129,16 @@
           <div id="cmd-ring" class="cmd-ring">
             <button type="button" class="cmd-btn cmd-attack" data-cmd="attack">攻擊</button>
             <button type="button" class="cmd-btn cmd-skill" data-cmd="skill">奇術</button>
+            <button type="button" class="cmd-btn cmd-summon" data-cmd="summon">召喚</button>
             <button type="button" class="cmd-btn cmd-capture" data-cmd="capture">收妖</button>
             <button type="button" class="cmd-btn cmd-item" data-cmd="item">物品</button>
             <button type="button" class="cmd-btn cmd-defend" data-cmd="defend">防禦</button>
           </div>
-          <!-- 次選單（選擇敵人目標或物品） -->
+          <!-- 次選單（選擇召喚獸、敵人目標或物品） -->
           <div id="cmd-subpanel" class="cmd-subpanel" hidden></div>
         </div>
 
-        <!-- 底部古卷隊伍狀態列（HP / MP / ATB） -->
+        <!-- 底部古卷隊伍狀態列（HP / MP / ATB / 極限劍意） -->
         <div id="battle-party-bar" class="battle-party-bar"></div>
 
         <!-- 戰鬥結算捲軸 -->

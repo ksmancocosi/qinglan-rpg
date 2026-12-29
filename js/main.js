@@ -99,7 +99,8 @@ class QinglanRPGApp {
         resultCard: document.getElementById('battle-result-card'),
         resultTitle: document.getElementById('battle-result-title'),
         resultDesc: document.getElementById('battle-result-desc'),
-        btnFinish: document.getElementById('btn-battle-finish')
+        btnFinish: document.getElementById('btn-battle-finish'),
+        btnSkipCutscene: document.getElementById('btn-skip-cutscene')
       },
       onBattleEnd: (outcome) => this._returnToVillageFromBattle(outcome)
     });
@@ -669,7 +670,7 @@ class QinglanRPGApp {
 
   _updateMovement(dt) {
     const lead = this.partyFollower.leader;
-    const speed = 175;
+    const speed = 164;
 
     // 1. 優先讀取搖桿或鍵盤輸入
     let vx = this.joyVec.x;
@@ -726,7 +727,7 @@ class QinglanRPGApp {
 
     this.partyFollower.updateLeader(nx, ny, dir, moved, dt);
 
-    // 走路時於三人腳邊輕揚宣紙步塵，增加步態生動感
+    // 正常人步伐配極輕微宣紙步塵
     this._dustTimer = (this._dustTimer || 0) - dt;
     if (this._dustTimer <= 0) {
       let anyMoved = false;
@@ -736,7 +737,7 @@ class QinglanRPGApp {
           anyMoved = true;
         }
       }
-      if (anyMoved) this._dustTimer = 0.2;
+      if (anyMoved) this._dustTimer = 0.34;
     }
   }
 

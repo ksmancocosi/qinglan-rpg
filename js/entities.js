@@ -271,11 +271,15 @@ function tryLoadImage(url) {
   });
 }
 
+const WALK_SHEET_IDS = ['hero', 'shen', 'lin'];
+const WALK_SHEETS = new Map(); // charId -> { img, src, cols: 4, rows: 4, cellW, cellH }
+const DIR_ROW_MAP = { down: 0, left: 1, right: 2, up: 3 };
+
 export async function loadCharacterSprites(ids = Object.keys(SPRITE_FILE_MAP)) {
   SPRITE_ERRORS.length = 0;
 
-  await Promise.all(
-    ids.map(async (id) => {
+  await Promise.all([
+    ...ids.map(async (id) => {
       const base = SPRITE_FILE_MAP[id] || id;
       const candidates = [
         `./assets/sprites/${base}.webp`,
@@ -308,8 +312,29 @@ export async function loadCharacterSprites(ids = Object.keys(SPRITE_FILE_MAP)) {
           tried: candidates
         });
       }
+    }),
+    // 同步載入 4 方向 4 格正常行走精靈圖（.webp 優先 -> .png）
+    ...WALK_SHEET_IDS.map(async (id) => {
+      const candidates = [
+        `./assets/sprites/${id}_sheet.webp`,
+        `./assets/sprites/${id}_sheet.png`
+      ];
+      for (const url of candidates) {
+        const img = await tryLoadImage(url);
+        if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+          WALK_SHEETS.set(id, {
+            img,
+            src: url,
+            cols: 4,
+            rows: 4,
+            cellW: img.naturalWidth / 4,
+            cellH: img.naturalHeight / 4
+          });
+          break;
+        }
+      }
     })
-  );
+  ]);
 
   clearPortraitCache();
   return {
@@ -325,18 +350,21 @@ export function getSpriteLoadErrors() {
 export function getLoadedSpriteSummary() {
   const loaded = [];
   for (const [id, entry] of SPRITE_ENTRIES.entries()) {
-    loaded.push({ id, name: CHAR_STYLES[id]?.name || id, src: entry.src });
+    const hasSheet = WALK_SHEETS.has(id);
+    loaded.push({
+      id,
+      name: `${CHAR_STYLES[id]?.name || id}${hasSheet ? '(4向走圖)' : ''}`,
+      src: entry.src
+    });
   }
   return { loaded, errors: getSpriteLoadErrors() };
 }
 
-const SMOOTH_FACING = new Map();
-
 /**
- * 繪製生動水墨角色精靈：
- * - 走路採用「擠壓與拉伸（Squash & Stretch）」彈性步態、前傾微擺與 2.5D 柔順轉身翻轉
- * - 靜止時呈現自然呼吸與重心微晃，不再僵硬像紙片
- * - 支援戰鬥動作姿態（windup / dash / slash / cast / hurt / defend）與受擊閃紅
+ * 繪製《天之痕》風格正常人類 4 方向逐格行走精靈：
+ * - 若有 4x4 行走圖（hero / shen / lin）：嚴格依 dir (下/左/右/上) 切換列，走路依步頻交替邁出左右腳（完全不跳躍！）
+ * - 戰鬥中亦直接使用真實側身（Row 1 左向）奔跑與站姿，並支援蓄力／斬擊／施法／受擊姿態
+ * - 村內 NPC 維持單張精靈搭配極微幅自然呼吸
  */
 export function drawChibiSprite(ctx, charId, x, y, options = {}) {
   const style = CHAR_STYLES[charId] || CHAR_STYLES.hero;
@@ -352,96 +380,98 @@ export function drawChibiSprite(ctx, charId, x, y, options = {}) {
   else if (dir === 'right') LAST_FACING_X.set(charId, 1);
   const targetFacing = options.facingX ?? LAST_FACING_X.get(charId) ?? 1;
 
-  // 2.5D 柔順轉身（避免左右瞬間硬切，戰鬥中則直接鎖定面向）
-  let renderFacing = targetFacing;
-  if (!options.instantFacing) {
-    const prev = SMOOTH_FACING.get(charId) ?? targetFacing;
-    const next = prev + (targetFacing - prev) * 0.28;
-    const snapped = Math.abs(targetFacing - next) < 0.04 ? targetFacing : next;
-    SMOOTH_FACING.set(charId, snapped);
-    renderFacing = Math.abs(snapped) < 0.14 ? (targetFacing >= 0 ? 0.14 : -0.14) : snapped;
-  }
-
+  const sheet = WALK_SHEETS.get(charId);
   const entry = SPRITE_ENTRIES.get(charId);
   const seed = (charId.charCodeAt(0) + charId.length * 7) % 11;
 
-  let bounce = 0;
+  let offsetY = 0;
   let tilt = 0;
   let skewX = 0;
   let sx = 1;
   let sy = 1;
 
   if (pose === 'windup') {
-    sx = 1.13;
-    sy = 0.87;
-    tilt = 0.16 * (targetFacing < 0 ? 1 : -1);
-    skewX = 0.12 * (targetFacing < 0 ? 1 : -1);
+    sx = 1.04;
+    sy = 0.96;
+    tilt = 0.1 * (targetFacing < 0 ? 1 : -1);
   } else if (pose === 'dash') {
-    bounce = 6 + Math.abs(Math.sin(walkPhase * 18)) * 5;
-    sx = 1.12;
-    sy = 0.92;
-    tilt = -0.18 * (targetFacing < 0 ? -1 : 1);
-    skewX = -0.2 * (targetFacing < 0 ? -1 : 1);
+    skewX = -0.14 * (targetFacing < 0 ? -1 : 1);
+    tilt = -0.06 * (targetFacing < 0 ? -1 : 1);
   } else if (pose === 'slash') {
-    bounce = 9;
-    sx = 0.92;
-    sy = 1.1;
-    tilt = -0.25 * (targetFacing < 0 ? -1 : 1);
-    skewX = -0.18 * (targetFacing < 0 ? -1 : 1);
+    offsetY = 3;
+    tilt = -0.16 * (targetFacing < 0 ? -1 : 1);
+    skewX = -0.12 * (targetFacing < 0 ? -1 : 1);
   } else if (pose === 'cast') {
-    bounce = 8 + Math.sin(walkPhase * 8) * 3.5;
-    sx = 0.96;
-    sy = 1.06;
-    tilt = Math.sin(walkPhase * 6) * 0.04;
+    offsetY = 4 + Math.sin(walkPhase * 5) * 2;
   } else if (pose === 'hurt') {
-    bounce = 3;
-    sx = 1.1;
-    sy = 0.9;
-    tilt = 0.24 * (targetFacing < 0 ? 1 : -1);
-  } else if (pose === 'defend') {
-    sx = 1.08;
-    sy = 0.92;
-  } else if (isMoving) {
-    // 走路彈性步態：腳落地微壓扁、騰空微拉長、自然前傾與左右輕搖
-    const cycle = walkPhase * 11.2 + seed * 0.4;
-    const stepWave = Math.sin(cycle);
-    const hop = Math.abs(stepWave); // 0(落地) -> 1(騰空最高點)
-    bounce = hop * 7.6;
-    sx = 1.08 - hop * 0.13; // 落地 1.08 -> 騰空 0.95
-    sy = 0.91 + hop * 0.15; // 落地 0.91 -> 騰空 1.06
-    tilt = stepWave * 0.095;
-    skewX = (targetFacing >= 0 ? -0.065 : 0.065) + stepWave * 0.04;
-  } else {
-    // 靜止生動呼吸與重心輕微搖曳（每位角色錯開節奏）
-    const breath = Math.sin(walkPhase * 2.9 + seed);
-    const sway = Math.sin(walkPhase * 1.45 + seed * 1.7);
-    sx = 1 - breath * 0.022;
-    sy = 1 + breath * 0.032;
-    tilt = sway * 0.024;
-    skewX = sway * 0.018;
+    tilt = 0.18 * (targetFacing < 0 ? 1 : -1);
+  } else if (!isMoving) {
+    // 靜止時極自然輕微呼吸（絕不跳動）
+    const breath = Math.sin(walkPhase * 2.4 + seed);
+    sy = 1 + breath * 0.014;
+    sx = 1 - breath * 0.008;
   }
 
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.translate(x, y);
 
-  // 1. 腳底柔和半透明橢圓陰影（隨彈跳縮放強化騰空感）
-  const shadowShrink = Math.max(0.68, 1 - bounce * 0.028);
+  // 1. 腳底柔和半透明橢圓接地陰影
   ctx.fillStyle = 'rgba(25, 20, 15, 0.42)';
   ctx.beginPath();
-  ctx.ellipse(0, 1, 19 * scale * shadowShrink, 6.8 * scale * shadowShrink, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 1, 18 * scale, 6.4 * scale, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // 2. 繪製去背水墨精靈圖片（腳底嚴格對齊 y = 0）
+  // 2. 優先以 4×4 多方向行走精靈圖繪製（真・正常人邁步走路，零彈跳感）
+  if (sheet) {
+    const row = DIR_ROW_MAP[dir] ?? 0;
+    const isRunning = isMoving || pose === 'dash';
+    const fps = pose === 'dash' ? 12 : 7.2;
+    const col = isRunning ? Math.floor(walkPhase * fps) % 4 : 0;
+    // 跨步格（col 1 / 3）僅有極細微 1.2px 人類步行重心微降，非跳躍
+    const strideDrop = isRunning && (col === 1 || col === 3) ? 1.2 : 0;
+
+    // 高度鎖定在 70~76px（cellH 200 中實際人物佔 184px，腳底位於 y=194）
+    const targetSpriteH = (style.displayHeight || 74) * scale;
+    const drawScale = targetSpriteH / 184;
+    const drawW = sheet.cellW * drawScale;
+    const drawH = sheet.cellH * drawScale;
+    const footBaselineOffset = (200 - 194) * drawScale;
+
+    ctx.translate(0, -offsetY + strideDrop);
+    if (skewX !== 0) ctx.transform(1, 0, skewX, 1, 0, 0);
+    if (tilt !== 0) ctx.rotate(tilt);
+    ctx.scale(sx, sy);
+
+    if (hitFlash > 0.05) {
+      ctx.filter = `brightness(${(1 + hitFlash * 0.7).toFixed(2)}) sepia(${(hitFlash * 0.8).toFixed(2)}) saturate(${(1 + hitFlash * 3).toFixed(2)})`;
+    }
+
+    ctx.drawImage(
+      sheet.img,
+      col * sheet.cellW,
+      row * sheet.cellH,
+      sheet.cellW,
+      sheet.cellH,
+      -drawW * 0.5,
+      -drawH + footBaselineOffset,
+      drawW,
+      drawH
+    );
+    ctx.filter = 'none';
+    ctx.restore();
+    return;
+  }
+
+  // 3. 村莊靜態 NPC 單張精靈圖繪製（柔和接地＋微幅呼吸）
   if (entry) {
     const targetH = (style.displayHeight || 74) * scale;
     const aspect = entry.sw / Math.max(1, entry.sh);
     const targetW = targetH * aspect;
 
-    ctx.translate(0, -bounce);
-    ctx.transform(1, 0, skewX, 1, 0, 0);
-    ctx.rotate(tilt);
-    ctx.scale(renderFacing * sx, sy);
+    ctx.translate(0, -offsetY);
+    if (tilt !== 0) ctx.rotate(tilt);
+    ctx.scale((targetFacing < 0 ? -1 : 1) * sx, sy);
 
     if (hitFlash > 0.05) {
       ctx.filter = `brightness(${(1 + hitFlash * 0.7).toFixed(2)}) sepia(${(hitFlash * 0.8).toFixed(2)}) saturate(${(1 + hitFlash * 3).toFixed(2)})`;
@@ -462,34 +492,6 @@ export function drawChibiSprite(ctx, charId, x, y, options = {}) {
     ctx.restore();
     return;
   }
-
-  // 3. 缺圖時的極簡淡墨印章剪影
-  const fallbackH = (style.displayHeight || 72) * scale;
-  ctx.translate(0, -bounce);
-  ctx.rotate(tilt);
-  ctx.scale(sx, sy);
-
-  const grad = ctx.createLinearGradient(0, -fallbackH, 0, 0);
-  grad.addColorStop(0, 'rgba(60, 74, 72, 0.52)');
-  grad.addColorStop(1, 'rgba(31, 36, 40, 0.72)');
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.ellipse(0, -fallbackH * 0.36, 15 * scale, fallbackH * 0.34, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(0, -fallbackH * 0.78, 11 * scale, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = 'rgba(184, 59, 46, 0.9)';
-  const sealR = 10 * scale;
-  ctx.beginPath();
-  ctx.roundRect(-sealR, -fallbackH * 0.52 - sealR, sealR * 2, sealR * 2, 3);
-  ctx.fill();
-  ctx.fillStyle = '#F4ECD8';
-  ctx.font = `700 ${Math.round(12 * scale)}px "Noto Serif TC", serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(style.seal || '俠', 0, -fallbackH * 0.52);
 
   ctx.restore();
 }

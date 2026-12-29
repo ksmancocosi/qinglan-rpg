@@ -248,6 +248,52 @@ export class InkAudio {
     osc.stop(now + 0.26);
   }
 
+  /** FF7 風格全螢幕召喚獸登場音效（古鐘低鳴＋五聲急掃＋玉磬清響） */
+  playSummonFanfare() {
+    const ctx = this._ensure();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // 1. 古鐘低鳴與法陣展開
+    [110, 165, 220].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = i === 0 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.94, now + 1.8);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(i === 0 ? 0.16 : 0.055, now + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 1.9);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 1.95);
+    });
+
+    // 2. 五聲古箏上行華麗長掃
+    [0, 2, 3, 5, 7, 8, 10, 8, 10].forEach((n, idx) => {
+      this.playGuzheng(n, 0.085, 1.15, 0.18 + idx * 0.095);
+    });
+
+    // 3. 高潮破空衝擊音
+    setTimeout(() => {
+      if (this.enabled) {
+        this.playJadeChime(10);
+        this.playGuzheng(10, 0.11, 1.4, 0.06);
+      }
+    }, 1150);
+  }
+
+  /** FF7 極限技觸發切入音效（清越劍鳴＋上行和弦） */
+  playLimitBreak() {
+    const ctx = this._ensure();
+    if (!ctx) return;
+    this.playJadeChime(9);
+    [3, 5, 7, 9, 10].forEach((n, i) => {
+      this.playGuzheng(n, 0.095, 0.85, i * 0.045);
+    });
+  }
+
   /** 溫婉背景古箏五聲慢板（村莊悠揚／戰鬥緊湊） */
   startAmbient(mode = 'village') {
     this._bgmMode = mode;
