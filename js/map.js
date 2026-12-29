@@ -23,39 +23,37 @@ export class QinglanVillageMap {
     this.debugMode = false;
     this.debugPin = null; // { x, y } 除錯模式最後點擊的地圖座標
 
-    // 對應 1600x900 手繪青嵐村的建築、溪水與邊界碰撞區（可開 ?debug=1 或右上「除錯」即時對齊）
+    // 貼合 1600x900 手繪底圖建築底座與深水區的精準碰撞盒（移除了易卡腳的樹幹方塊與多餘屋簷空氣牆）
     this.colliders = [
       { id: 'mountain_top', x: 0, y: 0, w: 1600, h: 255 },
-      { id: 'chief_courtyard', x: 0, y: 315, w: 430, h: 235 },
-      { id: 'inn_building', x: 445, y: 265, w: 255, h: 220 },
-      { id: 'herb_shop', x: 408, y: 618, w: 245, h: 152 },
-      { id: 'willow_center', x: 725, y: 425, w: 58, h: 52 },
-      { id: 'stream_upper', x: 825, y: 255, w: 195, h: 270 },
-      { id: 'pavilion_pond', x: 965, y: 440, w: 215, h: 85 },
-      { id: 'pavilion_body', x: 1035, y: 230, w: 175, h: 165 },
-      { id: 'willow_east', x: 1245, y: 475, w: 62, h: 58 },
-      { id: 'stream_lower', x: 785, y: 625, w: 430, h: 275 },
-      { id: 'bamboo_bottom', x: 1275, y: 625, w: 325, h: 275 },
-      { id: 'rocks_bottom_left', x: 0, y: 775, w: 440, h: 125 }
+      { id: 'chief_house_base', x: 0, y: 255, w: 335, h: 275 },
+      { id: 'inn_base', x: 465, y: 315, w: 215, h: 175 },
+      { id: 'herb_shop_base', x: 428, y: 652, w: 210, h: 112 },
+      { id: 'stream_upper', x: 845, y: 255, w: 155, h: 265 },
+      { id: 'pavilion_cove', x: 990, y: 465, w: 165, h: 55 },
+      { id: 'pavilion_core', x: 1068, y: 265, w: 112, h: 115 },
+      { id: 'stream_lower', x: 840, y: 632, w: 285, h: 268 },
+      { id: 'bamboo_bottom', x: 1335, y: 660, w: 265, h: 240 },
+      { id: 'rocks_bottom_left', x: 0, y: 805, w: 380, h: 95 }
     ];
 
     // 溪水反光區（僅繪製細微水波光澤，不覆蓋底圖）
     this.waterZones = [
-      { x: 840, y: 325, w: 160, h: 190 },
-      { x: 825, y: 645, w: 310, h: 225 }
+      { x: 855, y: 325, w: 140, h: 185 },
+      { x: 855, y: 645, w: 255, h: 220 }
     ];
 
     // 木橋可通行導覽區（除錯模式以青綠標記）
-    this.bridgeZone = { x: 825, y: 525, w: 315, h: 98 };
+    this.bridgeZone = { x: 825, y: 520, w: 325, h: 112 };
 
-    // 聽風涼亭互動點（過橋沿石板路繞至涼亭旁草岸）
+    // 聽風涼亭互動點（涼亭正前方青石階梯空地）
     this.pavilion = {
       id: 'pavilion',
       name: '聽風涼亭',
-      x: 1185,
-      y: 425,
-      interactX: 1205,
-      interactY: 430
+      x: 1125,
+      y: 412,
+      interactX: 1140,
+      interactY: 422
     };
 
     // 村東霧氣幽篁竹林（戰鬥入口）
@@ -89,7 +87,7 @@ export class QinglanVillageMap {
         flag: 'spotTreeDone',
         name: '溪畔古柳洞',
         x: 758,
-        y: 500,
+        y: 495,
         bubble: '查・樹洞'
       },
       {
@@ -102,8 +100,9 @@ export class QinglanVillageMap {
       }
     ];
 
-    // 動態氛圍層 1：緩慢落下的枯葉與竹葉
+    // 動態氛圍層：緩慢落下的枯葉與竹葉、足下水墨步塵
     this.leaves = [];
+    this.footDust = [];
     this._initAtmosphere();
 
     // 點地尋路水墨漣漪
@@ -176,13 +175,13 @@ export class QinglanVillageMap {
       for (let gx = 0; gx < this.gridCols; gx++) {
         const wx = gx * GRID_SIZE + GRID_SIZE * 0.5;
         const wy = gy * GRID_SIZE + GRID_SIZE * 0.5;
-        this.navGrid[gy * this.gridCols + gx] = this.isWalkable(wx, wy, 13) ? 0 : 1;
+        this.navGrid[gy * this.gridCols + gx] = this.isWalkable(wx, wy, 9) ? 0 : 1;
       }
     }
   }
 
-  isWalkable(x, y, radius = 14) {
-    if (x < 36 || x > this.width - 36 || y < 255 || y > this.height - 36) return false;
+  isWalkable(x, y, radius = 8) {
+    if (x < 28 || x > this.width - 28 || y < 258 || y > this.height - 28) return false;
     for (const r of this.colliders) {
       if (
         x + radius > r.x &&
@@ -383,6 +382,19 @@ export class QinglanVillageMap {
     return candidates[0] || null;
   }
 
+  spawnFootDust(x, y) {
+    if (this.footDust.length > 36) this.footDust.shift();
+    this.footDust.push({
+      x: x + (Math.random() - 0.5) * 10,
+      y: y + (Math.random() - 0.5) * 3,
+      vx: (Math.random() - 0.5) * 18,
+      vy: -8 - Math.random() * 10,
+      r: 3.2 + Math.random() * 2.5,
+      life: 0.42,
+      maxLife: 0.42
+    });
+  }
+
   update(dt) {
     for (const lf of this.leaves) {
       lf.x += lf.vx * dt;
@@ -396,6 +408,13 @@ export class QinglanVillageMap {
       if (m.speed > 0 && m.x - m.rx > this.width) m.x = -m.rx;
       if (m.speed < 0 && m.x + m.rx < 0) m.x = this.width + m.rx;
     }
+    this.footDust = this.footDust.filter((d) => {
+      d.life -= dt;
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      d.r += dt * 7;
+      return d.life > 0;
+    });
     if (this.clickMarker) {
       this.clickMarker.life -= dt;
       if (this.clickMarker.life <= 0) this.clickMarker = null;
@@ -421,7 +440,7 @@ export class QinglanVillageMap {
     // 2. 氛圍層 A：溪水細微反光
     this._drawStreamShimmer(ctx, time);
 
-    // 3. 點地自動尋路水墨漣漪
+    // 3. 點地自動尋路水墨漣漪與足下輕塵
     if (this.clickMarker) {
       const p = 1 - this.clickMarker.life / this.clickMarker.maxLife;
       ctx.save();
@@ -430,6 +449,16 @@ export class QinglanVillageMap {
       ctx.beginPath();
       ctx.arc(this.clickMarker.x, this.clickMarker.y, 6 + p * 22, 0, Math.PI * 2);
       ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const d of this.footDust) {
+      const p = d.life / d.maxLife;
+      ctx.save();
+      ctx.fillStyle = `rgba(218, 202, 168, ${(p * 0.55).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.ellipse(d.x, d.y, d.r, d.r * 0.58, 0, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     }
 
@@ -443,7 +472,7 @@ export class QinglanVillageMap {
       actors.push({
         sortY: npc.y,
         draw: () => {
-          drawChibiSprite(ctx, npc.id, npc.x, npc.y, { dir: npc.dir, walkPhase: time * 0.7 });
+          drawChibiSprite(ctx, npc.id, npc.x, npc.y, { dir: npc.dir, walkPhase: time * 0.9 });
           this._drawNameTag(ctx, npc.name, npc.x, npc.y + 15);
         }
       });

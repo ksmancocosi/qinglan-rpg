@@ -8,7 +8,9 @@ export const SPRITE_FILE_MAP = {
   lin: 'lin',
   chief: 'npc_elder',
   storyteller: 'npc_storyteller',
-  granny: 'npc_granny'
+  granny: 'npc_granny',
+  ink_fox: 'demon_fox',
+  bamboo_ape: 'demon_ape'
 };
 
 export const CHAR_STYLES = {
@@ -62,6 +64,22 @@ export const CHAR_STYLES = {
     role: '茶攤說書人',
     accent: '#5A3F29',
     displayHeight: 74
+  },
+  ink_fox: {
+    id: 'ink_fox',
+    name: '墨影狐妖',
+    seal: '狐',
+    role: '幽篁妖靈',
+    accent: '#B83B2E',
+    displayHeight: 108
+  },
+  bamboo_ape: {
+    id: 'bamboo_ape',
+    name: '竹林山魈',
+    seal: '魈',
+    role: '幽篁山精',
+    accent: '#3B6E68',
+    displayHeight: 118
   }
 };
 
@@ -312,12 +330,13 @@ export function getLoadedSpriteSummary() {
   return { loaded, errors: getSpriteLoadErrors() };
 }
 
+const SMOOTH_FACING = new Map();
+
 /**
- * 繪製角色圖片精靈（徹底取代舊版粗黑邊卡通繪圖）：
- * - 高度依角色設定落在 70~76px（保持原長寬比不拉伸，腳底精準對齊 y）
- * - 腳底繪製 rgba(25, 20, 15, 0.42) 半透明橢圓柔和陰影
- * - 移動時左右自動翻轉（scaleX -1）＋上下彈跳起伏＋微幅搖擺
- * - 靜止時呈現極微幅呼吸起伏，避免像紙片僵硬滑行
+ * 繪製生動水墨角色精靈：
+ * - 走路採用「擠壓與拉伸（Squash & Stretch）」彈性步態、前傾微擺與 2.5D 柔順轉身翻轉
+ * - 靜止時呈現自然呼吸與重心微晃，不再僵硬像紙片
+ * - 支援戰鬥動作姿態（windup / dash / slash / cast / hurt / defend）與受擊閃紅
  */
 export function drawChibiSprite(ctx, charId, x, y, options = {}) {
   const style = CHAR_STYLES[charId] || CHAR_STYLES.hero;
@@ -325,26 +344,89 @@ export function drawChibiSprite(ctx, charId, x, y, options = {}) {
   const walkPhase = options.walkPhase || 0;
   const isMoving = Boolean(options.isMoving);
   const scale = options.scale || 1;
+  const pose = options.actionPose || 'idle';
+  const hitFlash = options.hitFlash || 0;
+  const alpha = options.alpha ?? 1;
 
   if (dir === 'left') LAST_FACING_X.set(charId, -1);
   else if (dir === 'right') LAST_FACING_X.set(charId, 1);
-  const facingX = options.facingX ?? LAST_FACING_X.get(charId) ?? 1;
+  const targetFacing = options.facingX ?? LAST_FACING_X.get(charId) ?? 1;
+
+  // 2.5D 柔順轉身（避免左右瞬間硬切，戰鬥中則直接鎖定面向）
+  let renderFacing = targetFacing;
+  if (!options.instantFacing) {
+    const prev = SMOOTH_FACING.get(charId) ?? targetFacing;
+    const next = prev + (targetFacing - prev) * 0.28;
+    const snapped = Math.abs(targetFacing - next) < 0.04 ? targetFacing : next;
+    SMOOTH_FACING.set(charId, snapped);
+    renderFacing = Math.abs(snapped) < 0.14 ? (targetFacing >= 0 ? 0.14 : -0.14) : snapped;
+  }
 
   const entry = SPRITE_ENTRIES.get(charId);
+  const seed = (charId.charCodeAt(0) + charId.length * 7) % 11;
 
-  // 動態參數：移動彈跳搖擺 vs 靜止微幅呼吸
-  const walkCycle = walkPhase * 9.5;
-  const bounce = isMoving ? Math.abs(Math.sin(walkCycle)) * 4.6 : 0;
-  const swayAngle = isMoving ? Math.sin(walkCycle) * 0.052 : Math.sin(walkPhase * 2.1) * 0.01;
-  const breath = isMoving ? 0 : Math.sin(walkPhase * 2.6 + (charId.charCodeAt(0) % 5));
-  const breathScaleY = 1 + breath * 0.022;
-  const breathScaleX = 1 - breath * 0.012;
+  let bounce = 0;
+  let tilt = 0;
+  let skewX = 0;
+  let sx = 1;
+  let sy = 1;
+
+  if (pose === 'windup') {
+    sx = 1.13;
+    sy = 0.87;
+    tilt = 0.16 * (targetFacing < 0 ? 1 : -1);
+    skewX = 0.12 * (targetFacing < 0 ? 1 : -1);
+  } else if (pose === 'dash') {
+    bounce = 6 + Math.abs(Math.sin(walkPhase * 18)) * 5;
+    sx = 1.12;
+    sy = 0.92;
+    tilt = -0.18 * (targetFacing < 0 ? -1 : 1);
+    skewX = -0.2 * (targetFacing < 0 ? -1 : 1);
+  } else if (pose === 'slash') {
+    bounce = 9;
+    sx = 0.92;
+    sy = 1.1;
+    tilt = -0.25 * (targetFacing < 0 ? -1 : 1);
+    skewX = -0.18 * (targetFacing < 0 ? -1 : 1);
+  } else if (pose === 'cast') {
+    bounce = 8 + Math.sin(walkPhase * 8) * 3.5;
+    sx = 0.96;
+    sy = 1.06;
+    tilt = Math.sin(walkPhase * 6) * 0.04;
+  } else if (pose === 'hurt') {
+    bounce = 3;
+    sx = 1.1;
+    sy = 0.9;
+    tilt = 0.24 * (targetFacing < 0 ? 1 : -1);
+  } else if (pose === 'defend') {
+    sx = 1.08;
+    sy = 0.92;
+  } else if (isMoving) {
+    // 走路彈性步態：腳落地微壓扁、騰空微拉長、自然前傾與左右輕搖
+    const cycle = walkPhase * 11.2 + seed * 0.4;
+    const stepWave = Math.sin(cycle);
+    const hop = Math.abs(stepWave); // 0(落地) -> 1(騰空最高點)
+    bounce = hop * 7.6;
+    sx = 1.08 - hop * 0.13; // 落地 1.08 -> 騰空 0.95
+    sy = 0.91 + hop * 0.15; // 落地 0.91 -> 騰空 1.06
+    tilt = stepWave * 0.095;
+    skewX = (targetFacing >= 0 ? -0.065 : 0.065) + stepWave * 0.04;
+  } else {
+    // 靜止生動呼吸與重心輕微搖曳（每位角色錯開節奏）
+    const breath = Math.sin(walkPhase * 2.9 + seed);
+    const sway = Math.sin(walkPhase * 1.45 + seed * 1.7);
+    sx = 1 - breath * 0.022;
+    sy = 1 + breath * 0.032;
+    tilt = sway * 0.024;
+    skewX = sway * 0.018;
+  }
 
   ctx.save();
+  ctx.globalAlpha = alpha;
   ctx.translate(x, y);
 
-  // 1. 腳底柔和半透明橢圓陰影（強化落地感）
-  const shadowShrink = 1 - bounce * 0.026;
+  // 1. 腳底柔和半透明橢圓陰影（隨彈跳縮放強化騰空感）
+  const shadowShrink = Math.max(0.68, 1 - bounce * 0.028);
   ctx.fillStyle = 'rgba(25, 20, 15, 0.42)';
   ctx.beginPath();
   ctx.ellipse(0, 1, 19 * scale * shadowShrink, 6.8 * scale * shadowShrink, 0, 0, Math.PI * 2);
@@ -357,8 +439,13 @@ export function drawChibiSprite(ctx, charId, x, y, options = {}) {
     const targetW = targetH * aspect;
 
     ctx.translate(0, -bounce);
-    ctx.rotate(swayAngle);
-    ctx.scale((facingX < 0 ? -1 : 1) * breathScaleX, breathScaleY);
+    ctx.transform(1, 0, skewX, 1, 0, 0);
+    ctx.rotate(tilt);
+    ctx.scale(renderFacing * sx, sy);
+
+    if (hitFlash > 0.05) {
+      ctx.filter = `brightness(${(1 + hitFlash * 0.7).toFixed(2)}) sepia(${(hitFlash * 0.8).toFixed(2)}) saturate(${(1 + hitFlash * 3).toFixed(2)})`;
+    }
 
     ctx.drawImage(
       entry.img,
@@ -371,15 +458,16 @@ export function drawChibiSprite(ctx, charId, x, y, options = {}) {
       targetW,
       targetH
     );
+    ctx.filter = 'none';
     ctx.restore();
     return;
   }
 
-  // 3. 若精靈圖片尚未上傳或載入失敗：繪製極簡淡墨印章剪影（無粗黑卡通線），並於除錯面板列出缺失路徑
+  // 3. 缺圖時的極簡淡墨印章剪影
   const fallbackH = (style.displayHeight || 72) * scale;
   ctx.translate(0, -bounce);
-  ctx.rotate(swayAngle);
-  ctx.scale(breathScaleX, breathScaleY);
+  ctx.rotate(tilt);
+  ctx.scale(sx, sy);
 
   const grad = ctx.createLinearGradient(0, -fallbackH, 0, 0);
   grad.addColorStop(0, 'rgba(60, 74, 72, 0.52)');
@@ -392,7 +480,6 @@ export function drawChibiSprite(ctx, charId, x, y, options = {}) {
   ctx.arc(0, -fallbackH * 0.78, 11 * scale, 0, Math.PI * 2);
   ctx.fill();
 
-  // 居中宣紙淡硃砂角色名印
   ctx.fillStyle = 'rgba(184, 59, 46, 0.9)';
   const sealR = 10 * scale;
   ctx.beginPath();
@@ -408,144 +495,103 @@ export function drawChibiSprite(ctx, charId, x, y, options = {}) {
 }
 
 /**
- * 繪製水墨妖怪精靈（墨影狐妖 / 竹林山魈）
+ * 繪製重新繪製的手繪厚塗水墨妖怪精靈（墨影狐妖 demon_fox / 竹林山魈 demon_ape）
+ * 支援靈動喘息、前撲猛擊、受擊後仰閃紅與煉妖壺旋轉吸入特效
  */
 export function drawDemonSprite(ctx, templateId, x, y, time = 0, options = {}) {
+  const style = CHAR_STYLES[templateId] || CHAR_STYLES.ink_fox;
   const scale = options.scale || 1;
   const hitFlash = options.hitFlash || 0;
   const absorbProgress = options.absorbProgress || 0;
+  const pose = options.actionPose || 'idle';
+  const entry = SPRITE_ENTRIES.get(templateId);
 
   ctx.save();
   ctx.translate(x, y);
-  const s = scale * (1 - absorbProgress * 0.85);
-  ctx.scale(s, s);
-  if (absorbProgress > 0) {
-    ctx.rotate(absorbProgress * Math.PI * 3);
-    ctx.globalAlpha = Math.max(0.08, 1 - absorbProgress);
-  }
-
-  const floatY = Math.sin(time * 3.4) * 4;
 
   // 腳下水墨妖氣陰影
-  ctx.fillStyle = 'rgba(25, 20, 15, 0.36)';
+  const shadowScale = Math.max(0.2, (1 - absorbProgress * 0.85) * scale);
+  ctx.fillStyle = 'rgba(25, 20, 15, 0.42)';
   ctx.beginPath();
-  ctx.ellipse(0, 6, 26, 9, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 2, 38 * shadowScale, 11 * shadowScale, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.translate(0, floatY);
+  const phase = time * (templateId === 'ink_fox' ? 3.8 : 2.9);
+  const breath = Math.sin(phase);
+  let bounce = Math.max(0, Math.sin(phase * 0.85)) * (templateId === 'ink_fox' ? 4.5 : 2.5);
+  let sx = 1 - breath * 0.032;
+  let sy = 1 + breath * 0.042;
+  let tilt = Math.sin(phase * 0.65) * 0.035;
+  let skewX = Math.sin(phase * 0.5) * 0.03;
 
-  if (templateId === 'ink_fox') {
-    for (let i = -1; i <= 1; i++) {
-      const sway = Math.sin(time * 4 + i * 1.1) * 7;
-      ctx.save();
-      ctx.strokeStyle = i === 0 ? '#272E34' : '#435358';
-      ctx.lineWidth = 10;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-10, -14);
-      ctx.quadraticCurveTo(-34 + sway * 0.5, -24 + i * 14, -44 + sway, -38 + i * 14);
-      ctx.stroke();
-      ctx.strokeStyle = '#EAE0C8';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(-39 + sway * 0.85, -34 + i * 14);
-      ctx.lineTo(-45 + sway, -39 + i * 14);
-      ctx.stroke();
-      ctx.restore();
-    }
+  if (pose === 'windup') {
+    sx = 1.15;
+    sy = 0.86;
+    tilt = -0.15;
+    skewX = -0.16;
+  } else if (pose === 'lunge') {
+    bounce = 10;
+    sx = 1.14;
+    sy = 0.9;
+    tilt = 0.16;
+    skewX = 0.22;
+  } else if (pose === 'hurt') {
+    bounce = 4;
+    sx = 0.9;
+    sy = 1.1;
+    tilt = -0.22;
+    skewX = -0.14;
+  }
 
-    ctx.fillStyle = hitFlash > 0 ? '#B83B2E' : '#2C343A';
-    ctx.strokeStyle = '#1F2428';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.ellipse(0, -16, 18, 14, -0.1, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#EAE0C8';
-    ctx.beginPath();
-    ctx.ellipse(10, -18, 8, 9, 0.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = hitFlash > 0 ? '#D45547' : '#353F47';
-    ctx.beginPath();
-    ctx.moveTo(2, -32);
-    ctx.lineTo(8, -48);
-    ctx.lineTo(15, -34);
-    ctx.closePath();
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(13, -33);
-    ctx.lineTo(22, -47);
-    ctx.lineTo(23, -30);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.ellipse(14, -27, 13, 10, 0.08, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#B83B2E';
-    ctx.beginPath();
-    ctx.ellipse(19, -28, 3.2, 1.8, -0.25, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#F4ECD8';
-    ctx.beginPath();
-    ctx.arc(19.5, -28.2, 0.9, 0, Math.PI * 2);
-    ctx.fill();
+  const s = scale * (1 - absorbProgress * 0.86);
+  ctx.translate(0, -bounce);
+  if (absorbProgress > 0) {
+    ctx.rotate(absorbProgress * Math.PI * 3.5);
+    ctx.globalAlpha = Math.max(0.08, 1 - absorbProgress);
   } else {
-    ctx.fillStyle = hitFlash > 0 ? '#B83B2E' : '#36554E';
-    ctx.strokeStyle = '#1F2428';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.ellipse(0, -22, 22, 20, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    ctx.transform(1, 0, skewX, 1, 0, 0);
+    ctx.rotate(tilt);
+  }
+  ctx.scale(s * sx, s * sy);
 
-    ctx.fillStyle = '#6D9B8F';
-    for (let i = -2; i <= 2; i++) {
-      ctx.beginPath();
-      ctx.ellipse(i * 8, -32, 6, 3.5, i * 0.25, 0, Math.PI * 2);
-      ctx.fill();
+  if (entry) {
+    const targetH = style.displayHeight || 112;
+    const aspect = entry.sw / Math.max(1, entry.sh);
+    const targetW = targetH * aspect;
+
+    if (hitFlash > 0.05) {
+      ctx.filter = `brightness(${(1 + hitFlash * 0.85).toFixed(2)}) sepia(${(hitFlash * 0.9).toFixed(2)}) saturate(${(1 + hitFlash * 3.5).toFixed(2)})`;
     }
 
-    ctx.strokeStyle = '#7A583B';
-    ctx.lineWidth = 5;
-    ctx.lineCap = 'round';
+    ctx.drawImage(
+      entry.img,
+      entry.sx,
+      entry.sy,
+      entry.sw,
+      entry.sh,
+      -targetW * 0.5,
+      -targetH + 4,
+      targetW,
+      targetH
+    );
+    ctx.filter = 'none';
+  } else {
+    // 備用極簡妖氣印章剪影
+    ctx.fillStyle = 'rgba(31, 36, 40, 0.72)';
     ctx.beginPath();
-    ctx.moveTo(22, -48);
-    ctx.lineTo(26, 4);
-    ctx.stroke();
-
-    ctx.fillStyle = hitFlash > 0 ? '#D45547' : '#263335';
-    ctx.beginPath();
-    ctx.arc(4, -42, 13, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.strokeStyle = '#EAE0C8';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(-4, -52);
-    ctx.quadraticCurveTo(-12, -62, -6, -65);
-    ctx.moveTo(12, -52);
-    ctx.quadraticCurveTo(20, -62, 14, -65);
-    ctx.stroke();
-
-    ctx.fillStyle = '#B83B2E';
-    ctx.beginPath();
-    ctx.arc(0, -43, 2.4, 0, Math.PI * 2);
-    ctx.arc(10, -43, 2.4, 0, Math.PI * 2);
+    ctx.ellipse(0, -42, 28, 38, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  ctx.fillStyle = 'rgba(31, 36, 40, 0.35)';
-  for (let i = 0; i < 4; i++) {
-    const a = time * 1.8 + i * 1.6;
-    ctx.beginPath();
-    ctx.arc(Math.cos(a) * 26, -24 + Math.sin(a * 1.3) * 16, 2.6, 0, Math.PI * 2);
-    ctx.fill();
+  // 環繞妖身的輕盈淡墨煙點
+  if (absorbProgress <= 0) {
+    ctx.fillStyle = templateId === 'ink_fox' ? 'rgba(36, 40, 46, 0.34)' : 'rgba(59, 110, 104, 0.34)';
+    for (let i = 0; i < 4; i++) {
+      const a = time * 2.1 + i * 1.57;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * 44, -44 + Math.sin(a * 1.4) * 24, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   ctx.restore();

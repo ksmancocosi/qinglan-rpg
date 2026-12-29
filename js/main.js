@@ -151,20 +151,21 @@ class QinglanRPGApp {
   _renderDebugSpritePanel() {
     if (!this.debugSpritePanel) return;
     const { loaded, errors } = getLoadedSpriteSummary();
+    const total = loaded.length + errors.length;
     const mapLine = this.map.bgSource
       ? `<div class="dbg-ok">✓ 底圖：${this.map.bgSource} (${this.map.width}x${this.map.height})</div>`
       : `<div style="color:#F8A195;">✕ 底圖載入失敗（./assets/maps/qinglan_bg.webp|.png|.jpg）</div>`;
 
     const loadedHtml = loaded.length
-      ? `<div class="dbg-ok">✓ 已載入精靈 (${loaded.length}/6)：${loaded.map((s) => s.name).join('、')}</div>`
-      : `<div style="color:#F2C97D;">目前尚無載入成功的外部精靈（0/6）</div>`;
+      ? `<div class="dbg-ok">✓ 已載入精靈 (${loaded.length}/${total})：${loaded.map((s) => s.name).join('、')}</div>`
+      : `<div style="color:#F2C97D;">目前尚無載入成功的外部精靈 (0/${total})</div>`;
 
     const errHtml = errors.length
       ? `<div style="margin-top:4px;color:#F8A195;font-weight:700;">✕ 精靈載入失敗路徑 (${errors.length})：</div>
          <ul class="dbg-err-list">
            ${errors.map((e) => `<li>${e.name}：${e.tried.join(' 或 ')}</li>`).join('')}
          </ul>`
-      : `<div class="dbg-ok" style="margin-top:4px;">✓ 全部 6 位角色精靈皆載入正常！</div>`;
+      : `<div class="dbg-ok" style="margin-top:4px;">✓ 全部 ${total} 位角色與妖怪精靈皆載入正常！</div>`;
 
     this.debugSpritePanel.innerHTML = `
       <div class="dbg-title">【除錯監控・底圖與精靈路徑】</div>
@@ -632,9 +633,43 @@ class QinglanRPGApp {
     this.camY += (targetCamY - this.camY) * camLerp;
   }
 
+  _slideMove(x, y, stepX, stepY) {
+    let nx = x;
+    let ny = y;
+
+    if (stepX !== 0) {
+      if (this.map.isWalkable(nx + stepX, ny)) {
+        nx += stepX;
+      } else {
+        // 遇角自動側滑繞過，避免被微小轉角卡住
+        const slide = Math.abs(stepX) * 0.85;
+        if (this.map.isWalkable(nx + stepX, ny - 18) && this.map.isWalkable(nx, ny - slide)) {
+          ny -= slide;
+        } else if (this.map.isWalkable(nx + stepX, ny + 18) && this.map.isWalkable(nx, ny + slide)) {
+          ny += slide;
+        }
+      }
+    }
+
+    if (stepY !== 0) {
+      if (this.map.isWalkable(nx, ny + stepY)) {
+        ny += stepY;
+      } else {
+        const slide = Math.abs(stepY) * 0.85;
+        if (this.map.isWalkable(nx - 18, ny + stepY) && this.map.isWalkable(nx - slide, ny)) {
+          nx -= slide;
+        } else if (this.map.isWalkable(nx + 18, ny + stepY) && this.map.isWalkable(nx + slide, ny)) {
+          nx += slide;
+        }
+      }
+    }
+
+    return { nx, ny };
+  }
+
   _updateMovement(dt) {
     const lead = this.partyFollower.leader;
-    const speed = 168;
+    const speed = 175;
 
     // 1. 優先讀取搖桿或鍵盤輸入
     let vx = this.joyVec.x;
@@ -653,11 +688,9 @@ class QinglanRPGApp {
     if (inputLen > 0.08) {
       const normX = vx / Math.max(1, inputLen);
       const normY = vy / Math.max(1, inputLen);
-      const stepX = normX * speed * dt;
-      const stepY = normY * speed * dt;
-
-      if (this.map.isWalkable(nx + stepX, ny)) nx += stepX;
-      if (this.map.isWalkable(nx, ny + stepY)) ny += stepY;
+      const res = this._slideMove(nx, ny, normX * speed * dt, normY * speed * dt);
+      nx = res.nx;
+      ny = res.ny;
 
       dir = Math.abs(normX) > Math.abs(normY)
         ? (normX > 0 ? 'right' : 'left')
@@ -669,26 +702,42 @@ class QinglanRPGApp {
       const dx = wp.x - lead.x;
       const dy = wp.y - lead.y;
       const dist = Math.hypot(dx, dy);
-      if (dist <= 8) {
+      if (dist <= 10) {
         this.autoPath.shift();
         if (this.autoPath.length === 0 && this.pendingAutoInteract) {
           const toTrigger = this.pendingAutoInteract;
           this.pendingAutoInteract = null;
-          // 到達目標附近自動觸發互動
           this._triggerInteraction(toTrigger);
         }
       } else {
         const step = Math.min(dist, speed * dt);
-        const mx = (dx / dist) * step;
-        const my = (dy / dist) * step;
-        if (this.map.isWalkable(nx + mx, ny)) nx += mx;
-        if (this.map.isWalkable(nx, ny + my)) ny += my;
+        const res = this._slideMove(nx, ny, (dx / dist) * step, (dy / dist) * step);
+        const progressed = Math.hypot(res.nx - lead.x, res.ny - lead.y);
+        nx = res.nx;
+        ny = res.ny;
         dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
-        moved = true;
+        moved = progressed > 0.1;
+        if (!moved) {
+          // 防止自動尋路在極端角落死卡
+          this.autoPath.shift();
+        }
       }
     }
 
     this.partyFollower.updateLeader(nx, ny, dir, moved, dt);
+
+    // 走路時於三人腳邊輕揚宣紙步塵，增加步態生動感
+    this._dustTimer = (this._dustTimer || 0) - dt;
+    if (this._dustTimer <= 0) {
+      let anyMoved = false;
+      for (const m of this.partyFollower.members) {
+        if (m.isMoving) {
+          this.map.spawnFootDust(m.x, m.y);
+          anyMoved = true;
+        }
+      }
+      if (anyMoved) this._dustTimer = 0.2;
+    }
   }
 
   _render() {

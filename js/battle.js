@@ -1,5 +1,6 @@
 /**
- * battle.js — 經典左敵右我《天之痕》風格 ATB 半即時水墨戰鬥與旋轉煉妖壺收妖系統
+ * battle.js — 經典左敵右我《天之痕》ATB 半即時水墨戰鬥系統
+ * 含手繪幽篁竹林戰場底圖、手繪妖怪、殘影突進與受擊擊退動態、三大客製水墨術法特效與旋轉煉妖壺收妖
  */
 
 import {
@@ -21,30 +22,51 @@ export class InkBattleSystem {
     this.active = false;
     this.phase = 'idle'; // 'atb' | 'command' | 'anim' | 'ended'
     this.time = 0;
+    this.lastW = 915;
+    this.lastH = 412;
     this.shakeTime = 0;
     this.shakeMag = 0;
+    this.dimAlpha = 0; // 施展奇術時的戲劇性水墨聚光微暗
+
+    // 手繪幽篁竹林戰場背景
+    this.bgImage = null;
+    this._loadBattleBg();
 
     this.allies = [];
     this.enemies = [];
     this.activeAllyIndex = -1;
 
-    this.fxSlashes = [];
-    this.fxParticles = [];
-    this.fxTexts = [];
-    this.potAnim = null; // 旋轉煉妖壺收妖演出物件
+    // 戰鬥特效池
+    this.afterimages = []; // 突進水墨殘影
+    this.fxSlashes = []; // 刀劍墨跡斬痕
+    this.fxRings = []; // 地面衝擊／護盾／靈療光環
+    this.fxSwords = []; // 沈清霜「寒霜劍陣」降落飛劍
+    this.fxLotus = null; // 林小桃「青蓮靈療」盛開水墨蓮花
+    this.fxFrostArray = null; // 寒霜八卦法陣
+    this.fxParticles = []; // 墨點飛濺／雪晶／蓮瓣
+    this.fxTexts = []; // 傷害／回復浮動書法字
+    this.potAnim = null; // 旋轉煉妖壺收妖演出
 
     this.leaves = [];
-    for (let i = 0; i < 18; i++) {
+    for (let i = 0; i < 16; i++) {
       this.leaves.push({
         x: Math.random(),
         y: Math.random(),
-        vx: -0.04 - Math.random() * 0.04,
-        vy: 0.03 + Math.random() * 0.03,
+        vx: -0.045 - Math.random() * 0.04,
+        vy: 0.025 + Math.random() * 0.03,
         rot: Math.random() * Math.PI * 2
       });
     }
 
     this._bindCommandButtons();
+  }
+
+  _loadBattleBg() {
+    const img = new Image();
+    img.onload = () => {
+      if (img.naturalWidth > 0) this.bgImage = img;
+    };
+    img.src = './assets/maps/battle_bamboo_bg.webp';
   }
 
   _bindCommandButtons() {
@@ -66,13 +88,18 @@ export class InkBattleSystem {
     this.active = true;
     this.phase = 'atb';
     this.time = 0;
+    this.dimAlpha = 0;
     this.activeAllyIndex = -1;
+    this.afterimages = [];
     this.fxSlashes = [];
+    this.fxRings = [];
+    this.fxSwords = [];
+    this.fxLotus = null;
+    this.fxFrostArray = null;
     this.fxParticles = [];
     this.fxTexts = [];
     this.potAnim = null;
 
-    // 護駕靈獸加成
     const guardianAtkBonus = (this.state.guardians?.length || 0) * 4;
 
     this.allies = this.state.party.map((p, idx) => ({
@@ -86,14 +113,15 @@ export class InkBattleSystem {
       atk: p.atk + guardianAtkBonus,
       def: p.def,
       speed: p.speed,
-      atb: 25 + idx * 18,
+      atb: 28 + idx * 18,
       defending: false,
       offsetX: 0,
+      offsetY: 0,
+      actionPose: 'idle',
       hitFlash: 0,
       slotIdx: idx
     }));
 
-    // 每次固定出現 1~2 隻經典妖怪（預設同時出墨影狐妖＋竹林山魈，體驗最完整）
     const enemyList = ['ink_fox', 'bamboo_ape'];
     this.enemies = enemyList.map((tplId, idx) => {
       const tpl = DEMON_TEMPLATES[tplId];
@@ -109,10 +137,12 @@ export class InkBattleSystem {
         speed: tpl.speed,
         exp: tpl.exp,
         silver: tpl.silver,
-        atb: 12 + idx * 15,
+        atb: 14 + idx * 14,
         alive: true,
         captured: false,
         offsetX: 0,
+        offsetY: 0,
+        actionPose: 'idle',
         hitFlash: 0,
         absorbProgress: 0,
         slotIdx: idx
@@ -130,7 +160,6 @@ export class InkBattleSystem {
   }
 
   endBattle() {
-    // 同步血靈回主存檔（若戰敗則留 1 點由村莊恢復）
     for (const a of this.allies) {
       a.ref.hp = Math.max(1, Math.round(a.hp));
       a.ref.mp = Math.max(0, Math.round(a.mp));
@@ -147,25 +176,30 @@ export class InkBattleSystem {
     this.els.bannerMsg.textContent = text;
   }
 
-  _getAllyPos(idx, w, h) {
+  _getAllyPos(idx, w = this.lastW, h = this.lastH) {
     return {
-      x: w * (0.72 + idx * 0.055),
-      y: h * (0.37 + idx * 0.145)
+      x: w * (0.72 + idx * 0.06),
+      y: h * (0.50 + idx * 0.125)
     };
   }
 
-  _getEnemyPos(idx, w, h) {
+  _getEnemyPos(idx, w = this.lastW, h = this.lastH) {
     return {
-      x: w * (0.24 - idx * 0.065),
-      y: h * (0.40 + idx * 0.27)
+      x: w * (0.26 - idx * 0.075),
+      y: h * (0.52 + idx * 0.21)
     };
   }
 
   update(dt, w, h) {
     if (!this.active) return;
+    this.lastW = w;
+    this.lastH = h;
     this.time += dt;
 
     if (this.shakeTime > 0) this.shakeTime = Math.max(0, this.shakeTime - dt);
+    if (this.dimAlpha > 0 && this.phase !== 'anim') {
+      this.dimAlpha = Math.max(0, this.dimAlpha - dt * 2.2);
+    }
 
     for (const lf of this.leaves) {
       lf.x += lf.vx * dt;
@@ -176,25 +210,56 @@ export class InkBattleSystem {
     }
 
     for (const a of this.allies) {
-      if (a.hitFlash > 0) a.hitFlash = Math.max(0, a.hitFlash - dt * 3);
+      if (a.hitFlash > 0) a.hitFlash = Math.max(0, a.hitFlash - dt * 3.2);
     }
     for (const e of this.enemies) {
-      if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt * 3);
+      if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt * 3.2);
     }
 
+    this.afterimages = this.afterimages.filter((g) => {
+      g.life -= dt;
+      return g.life > 0;
+    });
     this.fxSlashes = this.fxSlashes.filter((s) => {
       s.life -= dt;
       return s.life > 0;
     });
+    this.fxRings = this.fxRings.filter((r) => {
+      r.life -= dt;
+      return r.life > 0;
+    });
+    this.fxSwords = this.fxSwords.filter((sw) => {
+      sw.delay -= dt;
+      if (sw.delay <= 0) {
+        sw.progress += dt * 4.4;
+        if (sw.progress >= 1 && !sw.impacted) {
+          sw.impacted = true;
+          this._spawnImpactBurst(sw.tx, sw.ty - 32, '#4E8CA6', 7);
+          this.fxRings.push({ x: sw.tx, y: sw.ty, maxR: 48, color: '#5A95AD', life: 0.36, maxLife: 0.36 });
+        }
+      }
+      return sw.progress < 1.32;
+    });
+
+    if (this.fxLotus) {
+      this.fxLotus.elapsed += dt;
+      if (this.fxLotus.elapsed >= this.fxLotus.duration) this.fxLotus = null;
+    }
+    if (this.fxFrostArray) {
+      this.fxFrostArray.elapsed += dt;
+      if (this.fxFrostArray.elapsed >= this.fxFrostArray.duration) this.fxFrostArray = null;
+    }
+
     this.fxParticles = this.fxParticles.filter((p) => {
       p.life -= dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
+      p.vy += (p.gravity || 0) * dt;
       return p.life > 0;
     });
     this.fxTexts = this.fxTexts.filter((t) => {
       t.life -= dt;
-      t.y -= 28 * dt;
+      t.y -= 32 * dt;
       return t.life > 0;
     });
 
@@ -202,9 +267,7 @@ export class InkBattleSystem {
       this.potAnim.elapsed += dt;
     }
 
-    // 僅在 ATB 推進階段累計行動條
     if (this.phase === 'atb') {
-      // 先檢查我方是否有滿條
       for (let i = 0; i < this.allies.length; i++) {
         const a = this.allies[i];
         if (a.hp <= 0) continue;
@@ -215,14 +278,13 @@ export class InkBattleSystem {
           return;
         }
       }
-      // 檢查敵方滿條
       for (let i = 0; i < this.enemies.length; i++) {
         const e = this.enemies[i];
         if (!e.alive) continue;
-        e.atb = Math.min(100, e.atb + e.speed * dt * 0.85);
+        e.atb = Math.min(100, e.atb + e.speed * dt * 0.82);
         if (e.atb >= 100) {
           e.atb = 0;
-          this._runEnemyTurn(e, w, h);
+          this._runEnemyTurn(e);
           this._updatePartyBarMeters();
           return;
         }
@@ -236,6 +298,7 @@ export class InkBattleSystem {
     this.activeAllyIndex = idx;
     const ally = this.allies[idx];
     ally.defending = false;
+    ally.actionPose = 'idle';
     const style = CHAR_STYLES[ally.id];
 
     this.els.cmdSeal.textContent = style.seal;
@@ -255,8 +318,11 @@ export class InkBattleSystem {
 
     if (cmd === 'defend') {
       ally.defending = true;
+      ally.actionPose = 'defend';
       ally.mp = Math.min(ally.maxMp, ally.mp + 8);
       ally.atb = 0;
+      const pos = this._getAllyPos(ally.slotIdx);
+      this.fxRings.push({ x: pos.x, y: pos.y - 10, maxR: 52, color: '#3B6E68', life: 0.45, maxLife: 0.45 });
       this.els.cmdPanel.hidden = true;
       this._setBanner(`${ally.name} 凝神守禦，傷害減半並回復 8 點靈力！`);
       this.audio.playJadeChime(7);
@@ -295,9 +361,12 @@ export class InkBattleSystem {
     }
 
     if (cmd === 'capture') {
-      this._showTargetSubpanel('發動「煉妖壺・收妖」— 選擇目標', aliveEnemies, (enemy) => {
-        this._executeCapture(ally, enemy);
-      }, true);
+      this._showTargetSubpanel(
+        '發動「煉妖壺・收妖」— 選擇目標',
+        aliveEnemies,
+        (enemy) => this._executeCapture(ally, enemy),
+        true
+      );
       return;
     }
 
@@ -368,27 +437,57 @@ export class InkBattleSystem {
     this.els.subPanel.hidden = false;
   }
 
+  /**
+   * 普攻動態：蓄力後拉 → 殘影疾衝至敵前 → 騰空墨斬＋頓幀＋敵妖擊退後仰 → 俐落躍回陣位
+   */
   async _executeAttack(ally, enemy) {
     this.phase = 'anim';
     this.els.cmdPanel.hidden = true;
     ally.atb = 0;
-    this._setBanner(`${ally.name} 踏步出劍，斬向 ${enemy.name}！`);
+    this._setBanner(`${ally.name} 踏罡疾進，一劍斬向 ${enemy.name}！`);
 
-    // 往前滑步
-    await this._tweenOffset(ally, -85, 160);
+    const aPos = this._getAllyPos(ally.slotIdx);
+    const ePos = this._getEnemyPos(enemy.slotIdx);
+    const dashDX = (ePos.x + 84) - aPos.x;
+    const dashDY = ePos.y - aPos.y;
+
+    // 1. 蓄力後收
+    ally.actionPose = 'windup';
+    await this._tweenUnit(ally, 18, 0, 110);
+
+    // 2. 帶水墨殘影突進至敵前
+    ally.actionPose = 'dash';
+    await this._tweenUnit(ally, dashDX, dashDY, 210, true);
+
+    // 3. 斬擊瞬間＋頓幀＋敵妖擊退
+    ally.actionPose = 'slash';
     this.audio.playSlash();
+    const dmg = Math.max(10, Math.round(ally.atk * (0.94 + Math.random() * 0.2)));
+    this._spawnBrushSlash(ePos.x, ePos.y - 46, '#1F2428', '#3B6E68', 1.15, -0.55);
+    this._spawnImpactBurst(ePos.x, ePos.y - 46, '#1F2428', 12);
+    this.fxRings.push({ x: ePos.x, y: ePos.y - 12, maxR: 58, color: '#3B6E68', life: 0.34, maxLife: 0.34 });
+    this.triggerShake(6, 0.2);
 
-    const dmg = Math.max(10, Math.round(ally.atk * (0.92 + Math.random() * 0.22)));
+    enemy.actionPose = 'hurt';
     this._damageEnemy(enemy, dmg, '#1F2428');
-    this._spawnSlashOnEnemy(enemy, '#1F2428');
-    this.triggerShake(5, 0.18);
+    await this._tweenUnit(enemy, -24, -6, 85);
+    await this._wait(75);
+    await this._tweenUnit(enemy, 0, 0, 130);
+    enemy.actionPose = 'idle';
 
-    await this._wait(220);
-    await this._tweenOffset(ally, 0, 180);
-
+    // 4. 輕功躍回原陣位
+    ally.actionPose = 'dash';
+    await this._tweenUnit(ally, 0, 0, 200, true);
+    ally.actionPose = 'idle';
     this._finishActionTurn();
   }
 
+  /**
+   * 三大客製水墨奇術特效：
+   * - 陸離「破空劍訣」：殘影連斬五道書法劍氣＋墨點炸裂＋三段連擊傷害
+   * - 沈清霜「寒霜劍陣」：敵腳下展開旋轉寒霜八卦陣＋十柄水墨霜劍凌空齊降
+   * - 林小桃「青蓮靈療」：我方腳下綻放水墨青蓮＋靈環花瓣升騰全體回復
+   */
   async _executeSkill(ally, targetEnemy) {
     this.phase = 'anim';
     this.els.cmdPanel.hidden = true;
@@ -398,48 +497,125 @@ export class InkBattleSystem {
     ally.atb = 0;
     this._renderPartyBar();
 
-    // 大字書法招式橫幅閃現
+    this.dimAlpha = 0.28;
+    ally.actionPose = 'cast';
+    const aPos = this._getAllyPos(ally.slotIdx);
+    this.fxRings.push({ x: aPos.x, y: aPos.y - 10, maxR: 72, color: style.accent, life: 0.55, maxLife: 0.55 });
+
+    // 書法大字橫幅
     this.els.skillName.textContent = skill.name;
     this.els.skillSub.textContent = `${ally.name}・水墨奇術`;
     this.els.skillBanner.hidden = false;
     this._setBanner(`${ally.name} 運起靈力，施展「${skill.name}」！`);
 
-    if (skill.type === 'heal_all') {
-      this.audio.playHeal();
-    } else {
-      this.audio.playSkill();
-    }
+    if (skill.type === 'heal_all') this.audio.playHeal();
+    else this.audio.playSkill();
 
-    await this._tweenOffset(ally, -42, 200);
     await this._wait(520);
     this.els.skillBanner.hidden = true;
 
     if (skill.type === 'heal_all') {
+      // 林小桃：青蓮靈療（水墨青蓮綻放＋靈氣花瓣螺旋升騰）
+      const cx = this.lastW * 0.77;
+      const cy = this.lastH * 0.62;
+      this.fxLotus = { x: cx, y: cy, elapsed: 0, duration: 1.15 };
+
       for (const member of this.allies) {
         if (member.hp <= 0) continue;
-        const heal = Math.round(skill.power + Math.random() * 12);
+        const mPos = this._getAllyPos(member.slotIdx);
+        this.fxRings.push({ x: mPos.x, y: mPos.y - 8, maxR: 62, color: '#3B6E68', life: 0.65, maxLife: 0.65 });
+        this._spawnLotusPetals(mPos.x, mPos.y - 26, 14);
+      }
+
+      await this._wait(360);
+      for (const member of this.allies) {
+        if (member.hp <= 0) continue;
+        const heal = Math.round(skill.power + Math.random() * 14);
         member.hp = Math.min(member.maxHp, member.hp + heal);
-        this._spawnFloatingTextForAlly(member, `+${heal}`, '#3B6E68');
-        this._spawnLotusParticlesForAlly(member);
+        this._spawnFloatingTextForAlly(member, `+${heal}`, '#2F7A5D');
       }
-      this._setBanner(`青蓮盛放！我方全體回復大量體力！`);
+      this._renderPartyBar();
+      this._setBanner('水墨青蓮盛放！我方全體回復大量體力！');
+      await this._wait(580);
     } else if (skill.type === 'damage_all') {
-      this.triggerShake(9, 0.35);
-      for (const e of this.enemies) {
-        if (!e.alive) continue;
-        const dmg = Math.round(ally.atk * skill.power * (0.95 + Math.random() * 0.16));
-        this._damageEnemy(e, dmg, '#3B6E68');
-        this._spawnSlashOnEnemy(e, '#46748A', true);
+      // 沈清霜：寒霜劍陣（八卦霜陣展開＋十柄冰墨飛劍凌空齊降）
+      const aliveEnemies = this.enemies.filter((e) => e.alive);
+      const cx = this.lastW * 0.23;
+      const cy = this.lastH * 0.63;
+      this.fxFrostArray = { x: cx, y: cy, elapsed: 0, duration: 1.25 };
+
+      // 召喚 10 柄飛劍交錯射向場上所有敵妖
+      for (let i = 0; i < 10; i++) {
+        const target = aliveEnemies[i % aliveEnemies.length];
+        const ePos = this._getEnemyPos(target.slotIdx);
+        const jitterX = (Math.random() - 0.5) * 64;
+        const jitterY = (Math.random() - 0.5) * 28;
+        this.fxSwords.push({
+          sx: ePos.x + jitterX + 115,
+          sy: -40 - Math.random() * 60,
+          tx: ePos.x + jitterX,
+          ty: ePos.y + jitterY,
+          delay: i * 0.055,
+          progress: 0,
+          impacted: false
+        });
       }
+
+      await this._wait(340);
+      this.audio.playSlash();
+      this.triggerShake(10, 0.42);
+
+      for (const e of aliveEnemies) {
+        const ePos = this._getEnemyPos(e.slotIdx);
+        e.actionPose = 'hurt';
+        const dmg = Math.round(ally.atk * skill.power * (0.95 + Math.random() * 0.16));
+        this._damageEnemy(e, dmg, '#2F657A');
+        this._spawnBrushSlash(ePos.x, ePos.y - 48, '#2C5E73', '#96C5D6', 1.35, -0.8);
+        this._tweenUnit(e, -18, 0, 100).then(() => this._tweenUnit(e, 0, 0, 140));
+      }
+      await this._wait(560);
+      for (const e of aliveEnemies) e.actionPose = 'idle';
     } else {
-      this.triggerShake(8, 0.3);
-      const dmg = Math.round(ally.atk * skill.power * (0.95 + Math.random() * 0.18));
-      this._damageEnemy(targetEnemy, dmg, '#3B6E68');
-      this._spawnSlashOnEnemy(targetEnemy, '#3B6E68', true);
+      // 陸離：破空劍訣（殘影突進＋五道交錯書法劍氣連斬＋三段爆墨傷害）
+      const ePos = this._getEnemyPos(targetEnemy.slotIdx);
+      const dashDX = (ePos.x + 88) - aPos.x;
+      const dashDY = ePos.y - aPos.y;
+
+      ally.actionPose = 'dash';
+      await this._tweenUnit(ally, dashDX, dashDY, 180, true);
+      ally.actionPose = 'slash';
+
+      const totalDmg = Math.round(ally.atk * skill.power * (0.96 + Math.random() * 0.18));
+      const parts = [
+        Math.round(totalDmg * 0.28),
+        Math.round(totalDmg * 0.32),
+        totalDmg - Math.round(totalDmg * 0.28) - Math.round(totalDmg * 0.32)
+      ];
+      const angles = [-0.65, 0.55, -0.25, 0.9, -1.05];
+
+      targetEnemy.actionPose = 'hurt';
+      for (let i = 0; i < 3; i++) {
+        this.audio.playSlash();
+        this.triggerShake(7 + i * 2, 0.2);
+        this._spawnBrushSlash(ePos.x, ePos.y - 48, '#1F2428', '#3B6E68', 1.25 + i * 0.18, angles[i]);
+        if (i === 2) {
+          this._spawnBrushSlash(ePos.x, ePos.y - 48, '#B83B2E', '#1F2428', 1.55, angles[3]);
+          this.fxRings.push({ x: ePos.x, y: ePos.y - 16, maxR: 84, color: '#B83B2E', life: 0.45, maxLife: 0.45 });
+        }
+        this._spawnImpactBurst(ePos.x, ePos.y - 46, i === 2 ? '#B83B2E' : '#1F2428', 12);
+        this._damageEnemy(targetEnemy, parts[i], i === 2 ? '#B83B2E' : '#1F2428');
+        await this._tweenUnit(targetEnemy, -14 - i * 6, -4, 70);
+        await this._wait(95);
+      }
+
+      await this._tweenUnit(targetEnemy, 0, 0, 140);
+      targetEnemy.actionPose = 'idle';
+      ally.actionPose = 'dash';
+      await this._tweenUnit(ally, 0, 0, 200, true);
     }
 
-    await this._wait(340);
-    await this._tweenOffset(ally, 0, 180);
+    ally.actionPose = 'idle';
+    this.dimAlpha = 0;
     this._finishActionTurn();
   }
 
@@ -447,6 +623,8 @@ export class InkBattleSystem {
     this.phase = 'anim';
     this.els.cmdPanel.hidden = true;
     ally.atb = 0;
+    ally.actionPose = 'cast';
+    this.dimAlpha = 0.24;
 
     const hpRatio = enemy.hp / enemy.maxHp;
     const chance = hpRatio < 0.5 ? 0.85 : 0.35;
@@ -461,19 +639,16 @@ export class InkBattleSystem {
       success
     };
 
-    // 分段推進吸入動畫
     const steps = 22;
     for (let i = 1; i <= steps; i++) {
       await this._wait(55);
       const p = i / steps;
-      if (success) {
-        enemy.absorbProgress = p;
-      } else {
-        enemy.absorbProgress = Math.sin(p * Math.PI) * 0.45;
-      }
+      enemy.absorbProgress = success ? p : Math.sin(p * Math.PI) * 0.45;
     }
 
     this.potAnim = null;
+    ally.actionPose = 'idle';
+    this.dimAlpha = 0;
 
     if (success) {
       enemy.alive = false;
@@ -497,7 +672,7 @@ export class InkBattleSystem {
       this._spawnFloatingTextForEnemy(enemy, '收妖失敗', '#7A583B');
     }
 
-    await this._wait(560);
+    await this._wait(520);
     this._finishActionTurn();
   }
 
@@ -505,17 +680,19 @@ export class InkBattleSystem {
     this.phase = 'anim';
     this.els.cmdPanel.hidden = true;
     ally.atb = 0;
+    ally.actionPose = 'cast';
     this.state.inventory[itemId] = Math.max(0, (this.state.inventory[itemId] || 0) - 1);
     const meta = ITEM_CATALOG[itemId];
     this.audio.playHeal();
 
     if (meta.type === 'heal_hp') {
-      // 優先補血量比例最低的隊友
       const target = this.allies
         .filter((a) => a.hp > 0)
         .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0] || ally;
       target.hp = Math.min(target.maxHp, target.hp + meta.amount);
-      this._spawnFloatingTextForAlly(target, `+${meta.amount}`, '#3B6E68');
+      const tPos = this._getAllyPos(target.slotIdx);
+      this._spawnLotusPetals(tPos.x, tPos.y - 24, 10);
+      this._spawnFloatingTextForAlly(target, `+${meta.amount}`, '#2F7A5D');
       this._setBanner(`${ally.name} 使用「${meta.name}」，${target.name} 回復 ${meta.amount} 體力！`);
     } else if (meta.type === 'heal_mp') {
       ally.mp = Math.min(ally.maxMp, ally.mp + meta.amount);
@@ -525,6 +702,8 @@ export class InkBattleSystem {
       for (const m of this.allies) {
         m.hp = m.maxHp;
         m.mp = m.maxMp;
+        const mPos = this._getAllyPos(m.slotIdx);
+        this._spawnLotusPetals(mPos.x, mPos.y - 24, 10);
         this._spawnFloatingTextForAlly(m, '全滿', '#B68C3E');
       }
       this._setBanner(`${ally.name} 啟用「太極靈丹」，全隊氣血靈力瞬間圓滿！`);
@@ -532,29 +711,51 @@ export class InkBattleSystem {
 
     this._renderPartyBar();
     await this._wait(480);
+    ally.actionPose = 'idle';
     this._finishActionTurn();
   }
 
+  /**
+   * 妖怪猛撲動態：伏身蓄力 → 疾撲至目標前 → 爪影／竹杖重擊＋主角受擊後仰 → 跳回陣位
+   */
   async _runEnemyTurn(enemy) {
     this.phase = 'anim';
     const livingAllies = this.allies.filter((a) => a.hp > 0);
     if (livingAllies.length === 0) return;
     const target = livingAllies[Math.floor(Math.random() * livingAllies.length)];
 
-    this._setBanner(`${enemy.name} 捲起墨霧撲向 ${target.name}！`);
-    await this._tweenOffset(enemy, 75, 160);
+    const ePos = this._getEnemyPos(enemy.slotIdx);
+    const tPos = this._getAllyPos(target.slotIdx);
+    const lungeDX = (tPos.x - 90) - ePos.x;
+    const lungeDY = tPos.y - ePos.y;
 
-    const raw = enemy.atk * (0.9 + Math.random() * 0.25) - target.def * 0.4;
+    this._setBanner(`${enemy.name} 妖氣翻湧，疾撲向 ${target.name}！`);
+    enemy.actionPose = 'windup';
+    await this._tweenUnit(enemy, -20, 0, 120);
+
+    enemy.actionPose = 'lunge';
+    await this._tweenUnit(enemy, lungeDX, lungeDY, 200);
+
+    const raw = enemy.atk * (0.9 + Math.random() * 0.24) - target.def * 0.4;
     const dmg = Math.max(5, Math.round(target.defending ? raw * 0.5 : raw));
     target.hp = Math.max(0, target.hp - dmg);
     target.hitFlash = 1;
+    target.actionPose = target.defending ? 'defend' : 'hurt';
+
     this.audio.playHit();
-    this.triggerShake(5, 0.2);
-    this._spawnFloatingTextForAlly(target, `-${dmg}`, '#B83B2E');
+    this.triggerShake(6, 0.22);
+    this._spawnBrushSlash(tPos.x, tPos.y - 40, '#B83B2E', '#1F2428', 1.05, 0.5);
+    this._spawnImpactBurst(tPos.x, tPos.y - 38, target.defending ? '#3B6E68' : '#B83B2E', 10);
+    this._spawnFloatingTextForAlly(target, target.defending ? `格擋 -${dmg}` : `-${dmg}`, '#B83B2E');
     this._renderPartyBar();
 
-    await this._wait(220);
-    await this._tweenOffset(enemy, 0, 180);
+    await this._tweenUnit(target, 18, 0, 85);
+    await this._wait(80);
+    await this._tweenUnit(target, 0, 0, 130);
+    target.actionPose = target.defending ? 'defend' : 'idle';
+
+    enemy.actionPose = 'idle';
+    await this._tweenUnit(enemy, 0, 0, 200);
     this._finishActionTurn();
   }
 
@@ -646,65 +847,91 @@ export class InkBattleSystem {
     this.shakeTime = Math.max(this.shakeTime, dur);
   }
 
-  _spawnSlashOnEnemy(enemy, color, big = false) {
+  _spawnBrushSlash(x, y, coreColor, edgeColor, scale = 1, angle = -0.6) {
     this.fxSlashes.push({
-      enemySlot: enemy.slotIdx,
-      color,
-      big,
-      life: big ? 0.55 : 0.36,
-      maxLife: big ? 0.55 : 0.36
+      x,
+      y,
+      coreColor,
+      edgeColor,
+      scale,
+      angle,
+      life: 0.42,
+      maxLife: 0.42
     });
-    for (let i = 0; i < (big ? 16 : 8); i++) {
+  }
+
+  _spawnImpactBurst(x, y, color, count = 12) {
+    for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
-      const spd = 45 + Math.random() * 95;
+      const spd = 65 + Math.random() * 145;
       this.fxParticles.push({
-        kind: 'enemy',
-        slot: enemy.slotIdx,
-        x: 0,
-        y: -24,
+        x,
+        y,
         vx: Math.cos(a) * spd,
-        vy: Math.sin(a) * spd,
-        size: 2.5 + Math.random() * 3.5,
+        vy: Math.sin(a) * spd - 30,
+        gravity: 220,
+        size: 2.4 + Math.random() * 4.2,
         color,
-        life: 0.48,
-        maxLife: 0.48
+        shape: 'ink',
+        life: 0.48 + Math.random() * 0.18,
+        maxLife: 0.66
       });
     }
   }
 
-  _spawnLotusParticlesForAlly(ally) {
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
+  _spawnLotusPetals(x, y, count = 12) {
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2;
       this.fxParticles.push({
-        kind: 'ally',
-        slot: ally.slotIdx,
-        x: Math.cos(a) * 14,
-        y: -20 + Math.sin(a) * 8,
-        vx: Math.cos(a) * 26,
-        vy: -36 - Math.random() * 25,
-        size: 4,
-        color: i % 2 === 0 ? '#6D9B8F' : '#E398A2',
-        life: 0.65,
-        maxLife: 0.65
+        x: x + Math.cos(a) * 18,
+        y: y + Math.sin(a) * 10,
+        vx: Math.cos(a) * 28,
+        vy: -48 - Math.random() * 42,
+        gravity: -15,
+        size: 4.5 + Math.random() * 2.5,
+        color: i % 2 === 0 ? '#5D9C89' : '#E398A2',
+        shape: 'petal',
+        life: 0.78 + Math.random() * 0.2,
+        maxLife: 0.98
       });
     }
   }
 
   _spawnFloatingTextForEnemy(enemy, text, color) {
-    this.fxTexts.push({ kind: 'enemy', slot: enemy.slotIdx, y: -56, text, color, life: 0.95, maxLife: 0.95 });
+    const pos = this._getEnemyPos(enemy.slotIdx);
+    this.fxTexts.push({ x: pos.x, y: pos.y - 98, text, color, life: 0.98, maxLife: 0.98 });
   }
 
   _spawnFloatingTextForAlly(ally, text, color) {
-    this.fxTexts.push({ kind: 'ally', slot: ally.slotIdx, y: -48, text, color, life: 0.95, maxLife: 0.95 });
+    const pos = this._getAllyPos(ally.slotIdx);
+    this.fxTexts.push({ x: pos.x, y: pos.y - 78, text, color, life: 0.98, maxLife: 0.98 });
   }
 
-  _tweenOffset(unit, targetOffset, ms) {
+  _tweenUnit(unit, targetX, targetY, ms, spawnGhosts = false) {
     return new Promise((resolve) => {
-      const start = unit.offsetX;
+      const startX = unit.offsetX;
+      const startY = unit.offsetY;
       const t0 = performance.now();
+      let ghostStep = 0;
       const step = (now) => {
         const p = Math.min(1, (now - t0) / ms);
-        unit.offsetX = start + (targetOffset - start) * p;
+        // 緩入緩出彈性曲線
+        const ease = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+        unit.offsetX = startX + (targetX - startX) * ease;
+        unit.offsetY = startY + (targetY - startY) * ease;
+
+        if (spawnGhosts && unit.id && p > ghostStep * 0.25 && p < 0.92) {
+          ghostStep++;
+          const base = this._getAllyPos(unit.slotIdx);
+          this.afterimages.push({
+            id: unit.id,
+            x: base.x + unit.offsetX,
+            y: base.y + unit.offsetY,
+            life: 0.22,
+            maxLife: 0.22
+          });
+        }
+
         if (p < 1) requestAnimationFrame(step);
         else resolve();
       };
@@ -760,7 +987,7 @@ export class InkBattleSystem {
   }
 
   /**
-   * 繪製左敵右我宣紙水墨戰鬥畫面
+   * 繪製左敵右我手繪水墨戰鬥舞台與三大術法特效
    */
   render(ctx, w, h) {
     if (!this.active) return;
@@ -772,178 +999,349 @@ export class InkBattleSystem {
       ctx.translate(dx, dy);
     }
 
-    // 1. 宣紙青綠幽篁竹林背景
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
-    bgGrad.addColorStop(0, '#E9DFC7');
-    bgGrad.addColorStop(0.45, '#F4ECD8');
-    bgGrad.addColorStop(1, '#D9CEB4');
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, w, h);
+    // 1. 手繪幽篁竹林水墨底圖
+    if (this.bgImage) {
+      const imgAspect = this.bgImage.naturalWidth / Math.max(1, this.bgImage.naturalHeight);
+      const viewAspect = w / Math.max(1, h);
+      let dw = w;
+      let dh = h;
+      let dx = 0;
+      let dy = 0;
+      if (viewAspect > imgAspect) {
+        dh = w / imgAspect;
+        dy = (h - dh) * 0.5;
+      } else {
+        dw = h * imgAspect;
+        dx = (w - dw) * 0.5;
+      }
+      ctx.drawImage(this.bgImage, dx, dy, dw, dh);
+    } else {
+      const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+      bgGrad.addColorStop(0, '#E9DFC7');
+      bgGrad.addColorStop(1, '#D9CEB4');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, w, h);
+    }
 
-    // 遠山青綠潑墨
-    ctx.fillStyle = 'rgba(109, 155, 143, 0.32)';
-    ctx.beginPath();
-    ctx.moveTo(0, h * 0.42);
-    ctx.quadraticCurveTo(w * 0.25, h * 0.16, w * 0.52, h * 0.36);
-    ctx.quadraticCurveTo(w * 0.78, h * 0.14, w, h * 0.34);
-    ctx.lineTo(w, h);
-    ctx.lineTo(0, h);
-    ctx.closePath();
-    ctx.fill();
+    // 施法戲劇性聚光微暗幕
+    if (this.dimAlpha > 0.01) {
+      ctx.fillStyle = `rgba(24, 28, 30, ${this.dimAlpha.toFixed(2)})`;
+      ctx.fillRect(0, 0, w, h);
+    }
 
-    // 幽篁竹林遠近竹影
-    const sway = Math.sin(this.time * 1.4) * 7;
-    const bambooXs = [0.06, 0.12, 0.19, 0.36, 0.64, 0.85, 0.92, 0.97];
-    bambooXs.forEach((rx, i) => {
-      const bx = w * rx;
-      ctx.strokeStyle = i % 2 === 0 ? 'rgba(59, 110, 104, 0.36)' : 'rgba(109, 155, 143, 0.28)';
-      ctx.lineWidth = i % 2 === 0 ? 7 : 4.5;
+    // 2. 地面術法層（沈清霜寒霜八卦法陣 / 林小桃盛開水墨青蓮 / 衝擊靈環）
+    if (this.fxFrostArray) this._drawFrostBaguaArray(ctx, this.fxFrostArray);
+    if (this.fxLotus) this._drawBloomingLotus(ctx, this.fxLotus);
+    for (const r of this.fxRings) {
+      const p = 1 - r.life / r.maxLife;
+      ctx.save();
+      ctx.strokeStyle = r.color;
+      ctx.globalAlpha = (1 - p) * 0.78;
+      ctx.lineWidth = 3 * (1 - p) + 1;
       ctx.beginPath();
-      ctx.moveTo(bx, h * 0.88);
-      ctx.quadraticCurveTo(bx + sway * 0.4, h * 0.45, bx + sway, 0);
+      ctx.ellipse(r.x, r.y, 12 + r.maxR * p, (12 + r.maxR * p) * 0.38, 0, 0, Math.PI * 2);
       ctx.stroke();
-    });
+      ctx.restore();
+    }
 
-    // 戰場石青霧帶地面
-    const groundGrad = ctx.createRadialGradient(w * 0.5, h * 0.56, 30, w * 0.5, h * 0.56, w * 0.46);
-    groundGrad.addColorStop(0, 'rgba(109, 155, 143, 0.2)');
-    groundGrad.addColorStop(1, 'rgba(244, 236, 216, 0)');
-    ctx.fillStyle = groundGrad;
-    ctx.fillRect(0, h * 0.24, w, h * 0.65);
+    // 3. 突進水墨殘影
+    for (const g of this.afterimages) {
+      const a = (g.life / g.maxLife) * 0.42;
+      drawChibiSprite(ctx, g.id, g.x, g.y, {
+        dir: 'left',
+        facingX: -1,
+        instantFacing: true,
+        actionPose: 'dash',
+        scale: 1.06,
+        alpha: a
+      });
+    }
 
-    // 2. 左側水墨妖怪
+    // 4. 所有參戰角色與妖怪依腳底 Y 座標由小到大排序繪製
+    const combatants = [];
     for (const e of this.enemies) {
       if (!e.alive && e.absorbProgress <= 0) continue;
       if (!e.alive && !this.potAnim) continue;
       const base = this._getEnemyPos(e.slotIdx, w, h);
       const ex = base.x + e.offsetX;
-      const ey = base.y;
-      drawDemonSprite(ctx, e.templateId, ex, ey, this.time, {
-        scale: 1.15,
-        hitFlash: e.hitFlash,
-        absorbProgress: e.absorbProgress
+      const ey = base.y + e.offsetY;
+      combatants.push({
+        y: ey,
+        draw: () => {
+          drawDemonSprite(ctx, e.templateId, ex, ey, this.time, {
+            scale: 1.05,
+            hitFlash: e.hitFlash,
+            absorbProgress: e.absorbProgress,
+            actionPose: e.actionPose
+          });
+          if (e.alive) this._drawEnemyBar(ctx, e, ex, ey - 116);
+        }
       });
-
-      // 敵妖血條與名牌
-      if (e.alive) {
-        this._drawEnemyBar(ctx, e, ex, ey - 72);
-      }
     }
 
-    // 3. 右側我方三人縱列站位（依腳底 y 由小到大排序）
-    const sortedAllies = this.allies
-      .map((a) => ({ a, pos: this._getAllyPos(a.slotIdx, w, h) }))
-      .sort((u, v) => u.pos.y - v.pos.y);
-
-    for (const { a, pos } of sortedAllies) {
-      const ax = pos.x + a.offsetX;
-      const ay = pos.y;
-      ctx.save();
-      if (a.hp <= 0) ctx.globalAlpha = 0.4;
-      drawChibiSprite(ctx, a.id, ax, ay, {
-        dir: 'left',
-        facingX: -1,
-        walkPhase: this.time * 1.1,
-        isMoving: Math.abs(a.offsetX) > 4,
-        scale: 1.08
+    for (const a of this.allies) {
+      const base = this._getAllyPos(a.slotIdx, w, h);
+      const ax = base.x + a.offsetX;
+      const ay = base.y + a.offsetY;
+      combatants.push({
+        y: ay,
+        draw: () => {
+          ctx.save();
+          if (a.hp <= 0) ctx.globalAlpha = 0.38;
+          drawChibiSprite(ctx, a.id, ax, ay, {
+            dir: 'left',
+            facingX: -1,
+            instantFacing: true,
+            walkPhase: this.time * 1.15,
+            isMoving: false,
+            actionPose: a.actionPose,
+            hitFlash: a.hitFlash,
+            scale: 1.08
+          });
+          if (a.defending) {
+            ctx.strokeStyle = 'rgba(59, 110, 104, 0.78)';
+            ctx.lineWidth = 2.4;
+            ctx.setLineDash([7, 5]);
+            ctx.beginPath();
+            ctx.ellipse(ax, ay - 38, 28, 36, 0, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+          ctx.restore();
+        }
       });
-      if (a.defending) {
-        ctx.strokeStyle = 'rgba(59, 110, 104, 0.72)';
-        ctx.lineWidth = 2.4;
-        ctx.beginPath();
-        ctx.arc(ax, ay - 36, 30, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      ctx.restore();
     }
 
-    // 4. 劍氣水墨斬痕與粒子特效
+    combatants.sort((u, v) => u.y - v.y);
+    for (const c of combatants) c.draw();
+
+    // 5. 沈清霜「寒霜劍陣」凌空冰墨飛劍雨
+    this._drawFallingFrostSwords(ctx);
+
+    // 6. 書法筆觸水墨劍氣斬痕
     for (const s of this.fxSlashes) {
       const p = s.life / s.maxLife;
-      const pos = this._getEnemyPos(s.enemySlot, w, h);
       ctx.save();
-      ctx.strokeStyle = s.color;
-      ctx.globalAlpha = p;
-      ctx.lineWidth = (s.big ? 10 : 6) * p;
+      ctx.translate(s.x, s.y);
+      ctx.rotate(s.angle);
+      ctx.scale(s.scale, s.scale);
+      ctx.globalAlpha = Math.min(1, p * 1.35);
+
+      // 外層墨氣暈染月牙
+      ctx.strokeStyle = s.edgeColor;
+      ctx.lineWidth = 14 * p;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(pos.x - 44, pos.y - 52);
-      ctx.quadraticCurveTo(pos.x + 8, pos.y - 26, pos.x + 42, pos.y + 8);
+      ctx.moveTo(-64, 18);
+      ctx.quadraticCurveTo(0, -28, 66, 12);
       ctx.stroke();
-      if (s.big) {
-        ctx.strokeStyle = '#B83B2E';
-        ctx.lineWidth = 4 * p;
+
+      // 內層鋒利宣紙白刃／濃墨主筆
+      ctx.strokeStyle = s.coreColor;
+      ctx.lineWidth = 6 * p;
+      ctx.beginPath();
+      ctx.moveTo(-58, 16);
+      ctx.quadraticCurveTo(0, -24, 62, 10);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#F8F2E4';
+      ctx.lineWidth = 2.2 * p;
+      ctx.beginPath();
+      ctx.moveTo(-48, 13);
+      ctx.quadraticCurveTo(0, -20, 50, 8);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 7. 飛濺墨點與青蓮花瓣粒子
+    for (const pt of this.fxParticles) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+      ctx.fillStyle = pt.color;
+      if (pt.shape === 'petal') {
+        ctx.translate(pt.x, pt.y);
+        ctx.rotate(this.time * 4 + pt.x * 0.05);
         ctx.beginPath();
-        ctx.moveTo(pos.x + 38, pos.y - 54);
-        ctx.lineTo(pos.x - 36, pos.y + 4);
-        ctx.stroke();
+        ctx.ellipse(0, 0, pt.size, pt.size * 0.55, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
+        ctx.fill();
       }
       ctx.restore();
     }
 
-    for (const pt of this.fxParticles) {
-      const origin =
-        pt.kind === 'enemy'
-          ? this._getEnemyPos(pt.slot, w, h)
-          : this._getAllyPos(pt.slot, w, h);
-      ctx.save();
-      ctx.globalAlpha = pt.life / pt.maxLife;
-      ctx.fillStyle = pt.color;
-      ctx.beginPath();
-      ctx.arc(origin.x + pt.x, origin.y + pt.y, pt.size, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // 5. 旋轉「煉妖壺」收妖特效
+    // 8. 旋轉「煉妖壺」收妖特效
     if (this.potAnim) {
       this._drawCapturePotFX(ctx, w, h);
     }
 
-    // 6. 飄落竹葉
-    ctx.fillStyle = 'rgba(59, 110, 104, 0.52)';
+    // 9. 飄落竹葉
+    ctx.fillStyle = 'rgba(59, 110, 104, 0.55)';
     for (const lf of this.leaves) {
       ctx.save();
       ctx.translate(lf.x * w, lf.y * h);
       ctx.rotate(lf.rot);
       ctx.beginPath();
-      ctx.ellipse(0, 0, 8, 2.4, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, 7.5, 2.2, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
 
-    // 7. 浮動傷害／治療／收妖字
+    // 10. 浮動傷害／回復書法數字
     for (const t of this.fxTexts) {
-      const origin =
-        t.kind === 'enemy'
-          ? this._getEnemyPos(t.slot, w, h)
-          : this._getAllyPos(t.slot, w, h);
       ctx.save();
-      ctx.globalAlpha = Math.min(1, (t.life / t.maxLife) * 1.4);
-      ctx.font = '700 22px "Ma Shan Zheng", "Noto Serif TC", serif';
+      ctx.globalAlpha = Math.min(1, (t.life / t.maxLife) * 1.45);
+      ctx.font = '700 24px "Ma Shan Zheng", "Noto Serif TC", serif';
       ctx.textAlign = 'center';
       ctx.strokeStyle = '#F4ECD8';
-      ctx.lineWidth = 4;
-      ctx.strokeText(t.text, origin.x, origin.y + t.y);
+      ctx.lineWidth = 4.5;
+      ctx.strokeText(t.text, t.x, t.y);
       ctx.fillStyle = t.color;
-      ctx.fillText(t.text, origin.x, origin.y + t.y);
+      ctx.fillText(t.text, t.x, t.y);
       ctx.restore();
     }
 
     ctx.restore();
   }
 
+  _drawFrostBaguaArray(ctx, fx) {
+    const p = Math.min(1, fx.elapsed / fx.duration);
+    const fade = p < 0.2 ? p / 0.2 : p > 0.78 ? (1 - p) / 0.22 : 1;
+    const r = 135 * (0.45 + Math.min(1, p * 2.5) * 0.55);
+
+    ctx.save();
+    ctx.translate(fx.x, fx.y);
+    ctx.scale(1, 0.42); // 透視平鋪於地面
+    ctx.rotate(fx.elapsed * 2.2);
+    ctx.globalAlpha = Math.max(0, fade * 0.85);
+
+    const grad = ctx.createRadialGradient(0, 0, 10, 0, 0, r);
+    grad.addColorStop(0, 'rgba(130, 186, 206, 0.42)');
+    grad.addColorStop(1, 'rgba(59, 110, 104, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#3B6F85';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.74, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 八角劍陣幾何紋
+    ctx.strokeStyle = '#244A5C';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a1 = (i / 8) * Math.PI * 2;
+      const a2 = ((i + 3) / 8) * Math.PI * 2;
+      ctx.moveTo(Math.cos(a1) * r * 0.74, Math.sin(a1) * r * 0.74);
+      ctx.lineTo(Math.cos(a2) * r * 0.74, Math.sin(a2) * r * 0.74);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  _drawFallingFrostSwords(ctx) {
+    for (const sw of this.fxSwords) {
+      if (sw.delay > 0) continue;
+      const t = Math.min(1, sw.progress);
+      const fade = sw.progress > 1 ? Math.max(0, 1 - (sw.progress - 1) / 0.32) : 1;
+      const x = sw.sx + (sw.tx - sw.sx) * t;
+      const y = sw.sy + (sw.ty - sw.sy) * t;
+      const ang = Math.atan2(sw.ty - sw.sy, sw.tx - sw.sx);
+
+      ctx.save();
+      ctx.globalAlpha = fade;
+      // 劍氣拖尾
+      ctx.strokeStyle = 'rgba(106, 165, 190, 0.55)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(x - Math.cos(ang) * 44, y - Math.sin(ang) * 44);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+
+      // 寒霜水墨劍身
+      ctx.translate(x, y);
+      ctx.rotate(ang);
+      ctx.fillStyle = '#F2FAFC';
+      ctx.strokeStyle = '#2C5E73';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(20, 0);
+      ctx.lineTo(-14, -4.5);
+      ctx.lineTo(-22, 0);
+      ctx.lineTo(-14, 4.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = '#7A583B';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-14, -7);
+      ctx.lineTo(-14, 7);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  _drawBloomingLotus(ctx, fx) {
+    const p = Math.min(1, fx.elapsed / fx.duration);
+    const bloom = Math.min(1, p * 2.2);
+    const fade = p > 0.7 ? (1 - p) / 0.3 : 1;
+    const r = 112 * bloom;
+
+    ctx.save();
+    ctx.translate(fx.x, fx.y);
+    ctx.scale(1, 0.45);
+    ctx.rotate(fx.elapsed * 0.65);
+    ctx.globalAlpha = Math.max(0, fade * 0.85);
+
+    // 外層 8 片水墨青蓮瓣
+    for (let i = 0; i < 8; i++) {
+      ctx.save();
+      ctx.rotate((i / 8) * Math.PI * 2);
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(109, 155, 143, 0.65)' : 'rgba(227, 152, 162, 0.55)';
+      ctx.strokeStyle = '#3B6E68';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(r * 0.45, -r * 0.28, r, 0);
+      ctx.quadraticCurveTo(r * 0.45, r * 0.28, 0, 0);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 內心金蓮蕊
+    ctx.fillStyle = 'rgba(244, 236, 216, 0.9)';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
   _drawEnemyBar(ctx, enemy, x, y) {
-    const bw = 88;
+    const bw = 92;
     const bh = 7;
     const ratio = Math.max(0, enemy.hp / enemy.maxHp);
     ctx.save();
     ctx.font = '700 12px "Noto Serif TC", serif';
     ctx.textAlign = 'center';
+    ctx.strokeStyle = 'rgba(244, 236, 216, 0.9)';
+    ctx.lineWidth = 3;
+    ctx.strokeText(enemy.name, x, y - 6);
     ctx.fillStyle = '#1F2428';
     ctx.fillText(enemy.name, x, y - 6);
 
-    ctx.fillStyle = 'rgba(244, 236, 216, 0.9)';
+    ctx.fillStyle = 'rgba(244, 236, 216, 0.92)';
     ctx.strokeStyle = '#5A3F29';
     ctx.lineWidth = 1.4;
     ctx.fillRect(x - bw * 0.5, y, bw, bh);
@@ -953,7 +1351,7 @@ export class InkBattleSystem {
 
     if (ratio < 0.5) {
       ctx.fillStyle = '#B83B2E';
-      ctx.font = '700 10px "Noto Serif TC", serif';
+      ctx.font = '700 10.5px "Noto Serif TC", serif';
       ctx.fillText('可收妖', x, y + 18);
     }
     ctx.restore();
@@ -965,34 +1363,32 @@ export class InkBattleSystem {
     const ePos = this._getEnemyPos(this.potAnim.enemy.slotIdx, w, h);
 
     ctx.save();
-    // 旋轉水墨法輪
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.rotate(this.time * 4.5);
-    ctx.strokeStyle = 'rgba(184, 59, 46, 0.65)';
-    ctx.lineWidth = 2.5;
+    ctx.rotate(this.time * 4.8);
+    ctx.strokeStyle = 'rgba(184, 59, 46, 0.72)';
+    ctx.lineWidth = 2.6;
     ctx.setLineDash([10, 7]);
     ctx.beginPath();
-    ctx.arc(0, 0, 52, 0, Math.PI * 2);
+    ctx.arc(0, 0, 56, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.restore();
 
-    // 黑煙吸入流線（從敵妖拉向壺口）
+    // 吸入黑煙漩渦流線
     for (let i = 0; i < 6; i++) {
-      const wave = Math.sin(this.time * 8 + i * 1.1) * 26;
-      ctx.strokeStyle = i % 2 === 0 ? 'rgba(31, 36, 40, 0.65)' : 'rgba(59, 110, 104, 0.55)';
-      ctx.lineWidth = 4 - i * 0.4;
+      const wave = Math.sin(this.time * 9 + i * 1.1) * 28;
+      ctx.strokeStyle = i % 2 === 0 ? 'rgba(31, 36, 40, 0.72)' : 'rgba(59, 110, 104, 0.62)';
+      ctx.lineWidth = 4.2 - i * 0.45;
       ctx.beginPath();
-      ctx.moveTo(ePos.x, ePos.y - 24);
+      ctx.moveTo(ePos.x, ePos.y - 46);
       ctx.quadraticCurveTo((ePos.x + cx) * 0.5, (ePos.y + cy) * 0.5 + wave, cx, cy - 18);
       ctx.stroke();
     }
 
-    // 古銅青釉煉妖壺本體（微幅旋晃）
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.rotate(Math.sin(this.time * 12) * 0.14);
+    ctx.rotate(Math.sin(this.time * 13) * 0.16);
     ctx.fillStyle = '#5A3F29';
     ctx.strokeStyle = '#1F2428';
     ctx.lineWidth = 2;
@@ -1000,7 +1396,6 @@ export class InkBattleSystem {
     ctx.ellipse(0, 10, 22, 24, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    // 壺頸與壺口
     ctx.fillStyle = '#7A583B';
     ctx.fillRect(-10, -24, 20, 16);
     ctx.strokeRect(-10, -24, 20, 16);
@@ -1009,7 +1404,6 @@ export class InkBattleSystem {
     ctx.ellipse(0, -24, 13, 4.5, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    // 壺身「煉」篆印
     ctx.fillStyle = '#F4ECD8';
     ctx.font = '700 15px "Ma Shan Zheng", serif';
     ctx.textAlign = 'center';
