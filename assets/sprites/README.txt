@@ -1,4 +1,7 @@
-將去背單人厚塗 Q 版角色 PNG 放入此資料夾即可自動套用（支援左右翻轉 mirror、行走彈跳與落地柔和陰影）：
+將 6 張透明背景的復古水墨角色精靈圖放入此資料夾（程式優先讀取 .webp，找不到則自動讀取 .png）：
 - hero.png（主角・陸離）
 - shen.png（沈清霜）
 - lin.png（林小桃）
+- npc_elder.png（村長陳伯）
+- npc_storyteller.png（說書墨翁）
+- npc_granny.png（藥鋪柳婆婆）

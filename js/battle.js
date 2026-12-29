@@ -830,24 +830,28 @@ export class InkBattleSystem {
       }
     }
 
-    // 3. 右側我方三人縱列站位
-    for (const a of this.allies) {
-      const base = this._getAllyPos(a.slotIdx, w, h);
-      const ax = base.x + a.offsetX;
-      const ay = base.y;
+    // 3. 右側我方三人縱列站位（依腳底 y 由小到大排序）
+    const sortedAllies = this.allies
+      .map((a) => ({ a, pos: this._getAllyPos(a.slotIdx, w, h) }))
+      .sort((u, v) => u.pos.y - v.pos.y);
+
+    for (const { a, pos } of sortedAllies) {
+      const ax = pos.x + a.offsetX;
+      const ay = pos.y;
       ctx.save();
       if (a.hp <= 0) ctx.globalAlpha = 0.4;
       drawChibiSprite(ctx, a.id, ax, ay, {
         dir: 'left',
+        facingX: -1,
         walkPhase: this.time * 1.1,
         isMoving: Math.abs(a.offsetX) > 4,
-        scale: 1.28
+        scale: 1.08
       });
       if (a.defending) {
         ctx.strokeStyle = 'rgba(59, 110, 104, 0.72)';
         ctx.lineWidth = 2.4;
         ctx.beginPath();
-        ctx.arc(ax, ay - 20, 26, 0, Math.PI * 2);
+        ctx.arc(ax, ay - 36, 30, 0, Math.PI * 2);
         ctx.stroke();
       }
       ctx.restore();

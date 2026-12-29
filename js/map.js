@@ -343,7 +343,7 @@ export class QinglanVillageMap {
     for (const npc of this.npcs) {
       const d = Math.hypot(px - npc.x, py - npc.y);
       if (d < 80) {
-        candidates.push({ type: 'npc', id: npc.id, x: npc.x, y: npc.y - 54, label: npc.bubble, dist: d, data: npc });
+        candidates.push({ type: 'npc', id: npc.id, x: npc.x, y: npc.y - 78, label: npc.bubble, dist: d, data: npc });
       }
     }
 

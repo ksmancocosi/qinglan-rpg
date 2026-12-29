@@ -7,7 +7,7 @@ import {
   createInitialGameState,
   PartyTrailFollower,
   loadCharacterSprites,
-  clearPortraitCache
+  getLoadedSpriteSummary
 } from './entities.js';
 import { QinglanVillageMap } from './map.js';
 import { InkBattleSystem } from './battle.js';
@@ -24,6 +24,7 @@ class QinglanRPGApp {
     this.btnDebug = document.getElementById('btn-debug');
     this.debugLabel = document.getElementById('debug-label');
     this.debugCoordBar = document.getElementById('debug-coord-bar');
+    this.debugSpritePanel = document.getElementById('debug-sprite-panel');
     this.joyZone = document.getElementById('joystick-zone');
     this.joyKnob = document.getElementById('joystick-knob');
 
@@ -64,15 +65,14 @@ class QinglanRPGApp {
       const res = await fetch('./assets/chars/manifest.json');
       if (res.ok) manifest = await res.json();
     } catch {
-      // 無外部頭像清單時使用水墨 Q 版特寫繪製
+      // 無外部頭像清單時使用水墨特寫繪製
     }
 
-    // 並行載入手繪青嵐村底圖（.webp -> .png -> .jpg）與去背厚塗角色精靈
+    // 並行載入手繪青嵐村底圖（.webp -> .png -> .jpg）與全部 6 張角色／NPC 精靈（.webp -> .png）
     await Promise.all([
       this.map.loadBackgroundImage(),
-      loadCharacterSprites(['hero', 'shen', 'lin'])
+      loadCharacterSprites()
     ]);
-    clearPortraitCache();
 
     this.ui = new InkUI({
       state: this.state,
@@ -108,7 +108,7 @@ class QinglanRPGApp {
     this._resize();
     window.addEventListener('resize', () => this._resize());
 
-    // 支援 URL 參數 ?debug=1 自動開啟碰撞除錯模式
+    // 支援 URL 參數 ?debug=1 自動開啟碰撞與精靈除錯模式
     const params = new URLSearchParams(window.location.search);
     if (params.get('debug') === '1') {
       this._setDebugMode(true);
@@ -140,6 +140,38 @@ class QinglanRPGApp {
         this.debugCoordBar.textContent = `除錯模式（底圖 ${this.map.width}x${this.map.height}）：點按地圖顯示 (x, y) 座標`;
       }
     }
+    if (this.debugSpritePanel) {
+      this.debugSpritePanel.hidden = !this.debugMode;
+      if (this.debugMode) {
+        this._renderDebugSpritePanel();
+      }
+    }
+  }
+
+  _renderDebugSpritePanel() {
+    if (!this.debugSpritePanel) return;
+    const { loaded, errors } = getLoadedSpriteSummary();
+    const mapLine = this.map.bgSource
+      ? `<div class="dbg-ok">✓ 底圖：${this.map.bgSource} (${this.map.width}x${this.map.height})</div>`
+      : `<div style="color:#F8A195;">✕ 底圖載入失敗（./assets/maps/qinglan_bg.webp|.png|.jpg）</div>`;
+
+    const loadedHtml = loaded.length
+      ? `<div class="dbg-ok">✓ 已載入精靈 (${loaded.length}/6)：${loaded.map((s) => s.name).join('、')}</div>`
+      : `<div style="color:#F2C97D;">目前尚無載入成功的外部精靈（0/6）</div>`;
+
+    const errHtml = errors.length
+      ? `<div style="margin-top:4px;color:#F8A195;font-weight:700;">✕ 精靈載入失敗路徑 (${errors.length})：</div>
+         <ul class="dbg-err-list">
+           ${errors.map((e) => `<li>${e.name}：${e.tried.join(' 或 ')}</li>`).join('')}
+         </ul>`
+      : `<div class="dbg-ok" style="margin-top:4px;">✓ 全部 6 位角色精靈皆載入正常！</div>`;
+
+    this.debugSpritePanel.innerHTML = `
+      <div class="dbg-title">【除錯監控・底圖與精靈路徑】</div>
+      ${mapLine}
+      ${loadedHtml}
+      ${errHtml}
+    `;
   }
 
   _resize() {

@@ -241,6 +241,51 @@ body {
   display: none;
 }
 
+/* 右上角除錯面板（精靈載入與失敗路徑排查） */
+.debug-sprite-panel {
+  position: absolute;
+  top: 46px;
+  right: max(env(safe-area-inset-right, 0px) + 12px, 14px);
+  z-index: 36;
+  width: min(310px, 54vw);
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(28, 24, 20, 0.92);
+  border: 1.5px solid var(--cinnabar);
+  color: #F4ECD8;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
+}
+
+.debug-sprite-panel[hidden] {
+  display: none;
+}
+
+.dbg-title {
+  color: #F2C97D;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.dbg-ok {
+  color: #8FD19E;
+}
+
+.dbg-err-list {
+  margin: 4px 0 0;
+  padding-left: 14px;
+  color: #F8A195;
+}
+
+.dbg-err-list li {
+  margin-bottom: 3px;
+  word-break: break-all;
+}
+
 /* 水墨浮動提示層 */
 .toast-layer {
   position: absolute;
