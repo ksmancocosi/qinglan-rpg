@@ -3,7 +3,7 @@
  * 優先載入 ./assets/maps/qinglan_bg.webp（退回 .png / .jpg），並依實際圖片寬高動態調整地圖與攝影機邊界
  */
 
-import { drawChibiSprite } from './entities.js?v=20261230a';
+import { drawChibiSprite } from './entities.js?v=3.0';
 
 const MAP_CANDIDATES = [
   './assets/maps/qinglan_bg.webp',

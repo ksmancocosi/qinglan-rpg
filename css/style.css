@@ -111,6 +111,21 @@ body {
   cursor: pointer;
 }
 
+.summon-3d-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  z-index: 23;
+  pointer-events: none;
+  clip-path: inset(8.8% 0 8.8% 0);
+}
+
+.summon-3d-canvas[hidden] {
+  display: none;
+}
+
 /* 左上角地點書法牌 */
 .top-left-hud {
   position: absolute;
@@ -615,7 +630,7 @@ body {
 .battle-hud {
   position: absolute;
   inset: 0;
-  z-index: 22;
+  z-index: 26;
   pointer-events: none;
 }
 

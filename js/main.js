@@ -2,21 +2,24 @@
  * main.js — 《青嵐劍影》橫屏掌機 2D 水墨仙俠 RPG 主控循環、輸入控制、互動劇情與水墨轉場
  */
 
-import { InkAudio } from './audio.js?v=20261230a';
+import { InkAudio } from './audio.js?v=3.0';
 import {
   createInitialGameState,
   PartyTrailFollower,
   loadCharacterSprites,
   getLoadedSpriteSummary
-} from './entities.js?v=20261230a';
-import { QinglanVillageMap } from './map.js?v=20261230a';
-import { InkBattleSystem } from './battle.js?v=20261230a';
-import { InkUI } from './ui.js?v=20261230a';
+} from './entities.js?v=3.0';
+import { QinglanVillageMap } from './map.js?v=3.0';
+import { InkBattleSystem } from './battle.js?v=3.0';
+import { ThreeSummonVFX } from './summon3d.js?v=3.0';
+import { InkUI } from './ui.js?v=3.0';
 
 class QinglanRPGApp {
   constructor() {
     this.canvas = document.getElementById('game-canvas');
     this.ctx = this.canvas.getContext('2d');
+    this.summon3dCanvas = document.getElementById('summon-3d-canvas');
+    this.vfx3d = new ThreeSummonVFX(this.summon3dCanvas);
     this.controlsLayer = document.getElementById('controls-layer');
     this.btnA = document.getElementById('btn-a');
     this.btnALabel = document.getElementById('btn-a-label');
@@ -84,6 +87,7 @@ class QinglanRPGApp {
     this.battle = new InkBattleSystem({
       state: this.state,
       audio: this.audio,
+      vfx3d: this.vfx3d,
       hudEls: {
         hud: document.getElementById('battle-hud'),
         bannerMsg: document.getElementById('battle-banner-msg'),
@@ -185,6 +189,7 @@ class QinglanRPGApp {
     this.canvas.width = Math.floor(this.width * this.dpr);
     this.canvas.height = Math.floor(this.height * this.dpr);
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.vfx3d?.resize(this.width, this.height);
   }
 
   _snapCamera() {

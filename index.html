@@ -10,13 +10,15 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&family=Noto+Serif+TC:wght@500;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/style.css?v=20261230a" />
+  <link rel="stylesheet" href="./css/style.css?v=3.0" />
 </head>
 <body>
   <div id="handheld-viewport" class="handheld-viewport">
     <div id="game-stage" class="game-stage">
       <!-- 主 2D 水墨舞台 Canvas（村莊探索與 ATB 戰鬥共用） -->
       <canvas id="game-canvas" class="game-canvas"></canvas>
+      <!-- Three.js 真 3D WebGL 召喚獸與奇術立體特效疊層（平時隱藏不佔效能） -->
+      <canvas id="summon-3d-canvas" class="summon-3d-canvas" hidden></canvas>
 
       <!-- 左上角地點書法牌 -->
       <header class="top-left-hud" aria-label="當前地點">
@@ -29,7 +31,7 @@
           <span class="mini-sep">｜</span>
           <span id="hud-pot-count">收妖 2</span>
           <span class="mini-sep">｜</span>
-          <span style="opacity:0.72;">v2.2</span>
+          <span style="opacity:0.78;color:#B83B2E;">v3.0 3D召喚</span>
         </div>
       </header>
 
@@ -216,6 +218,6 @@
     </div>
   </dialog>
 
-  <script type="module" src="./js/main.js?v=20261230a"></script>
+  <script type="module" src="./js/main.js?v=3.0"></script>
 </body>
 </html>

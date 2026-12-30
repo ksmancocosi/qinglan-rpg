@@ -1,42 +1,53 @@
 /**
- * summon.js — FF7 風格全螢幕水墨「召喚獸過場動畫」、「奇術全螢幕奧義動畫」與「極限技切入演出」引擎
- * 全程嚴守宣紙青綠水墨古風美學（宣紙、濃墨、青綠、古銅金、硃砂紅），絕無科幻霓虹感
+ * summon.js — v3.0 真・FF7 電影級「5 幕多鏡頭水墨召喚獸」×「Three.js 3D 特效」×「奇術全螢幕奧義」導演引擎
+ * 支援：
+ *  1. 5 幕多鏡頭分鏡（裂空破界 → 遠景穿雲降臨 → 貼臉極限聚能 → 0.22 秒死寂頓幀 → 滅世爆發天崩地裂）
+ *  2. 同步驅動 ThreeSummonVFX 3D WebGL 立體運鏡與特效層
+ *  3. 手機觸覺震動（navigator.vibrate）與可選 MP4/WebM 真影片無縫擴充接口
  */
 
-import { CHAR_STYLES, getPortraitDataUrl } from './entities.js?v=20261230a';
+import { CHAR_STYLES, getPortraitDataUrl } from './entities.js?v=3.0';
 
 export const SUMMON_CATALOG = {
   phoenix: {
     id: 'phoenix',
     name: '太虛青鸞',
-    title: '焚天劍羽',
+    title: '焚天滅世',
     seal: '鸞',
-    chant: '太虛青鸞・焚天劍羽降世！',
+    chant: '九霄焚羽・太虛青鸞降世！',
     mp: 24,
-    power: 2.35,
-    hits: 3,
-    imgSrc: './assets/summons/summon_phoenix.webp?v=20261230a',
+    power: 2.55,
+    hits: 6,
+    shots: {
+      sky: './assets/summons/summon_phoenix_sky.webp?v=3.0',
+      close: './assets/summons/summon_phoenix_eye.webp?v=3.0',
+      impact: './assets/summons/summon_phoenix_impact.webp?v=3.0',
+      hero: './assets/summons/summon_phoenix.webp?v=3.0'
+    },
     primaryColor: '#3B6E68',
     accentColor: '#B83B2E',
-    goldColor: '#C59A45',
-    particleType: 'feather',
-    desc: '召喚上古青鸞展翼掠空，降下焚天劍羽重創全體敵妖（若已煉成青鸞劍靈威力再 +20%）'
+    goldColor: '#D4A84E',
+    desc: '5 幕電影召喚：穿雲降臨 → 瞳火蓄力 → 焚天光柱滅世轟炸全體（有青鸞劍靈護駕威力 +20%）'
   },
   sword: {
     id: 'sword',
     name: '軒轅古劍靈',
     title: '萬劍歸宗',
     seal: '軒',
-    chant: '軒轅古劍・天地萬劍歸宗！',
+    chant: '蒼穹劍裂・軒轅萬劍歸宗！',
     mp: 30,
-    power: 2.85,
-    hits: 4,
-    imgSrc: './assets/summons/summon_sword.webp?v=20261230a',
+    power: 3.1,
+    hits: 7,
+    shots: {
+      sky: './assets/summons/summon_sword_sky.webp?v=3.0',
+      close: './assets/summons/summon_sword_rune.webp?v=3.0',
+      impact: './assets/summons/summon_sword_impact.webp?v=3.0',
+      hero: './assets/summons/summon_sword.webp?v=3.0'
+    },
     primaryColor: '#B68C3E',
     accentColor: '#1F2428',
-    goldColor: '#D4A84E',
-    particleType: 'sword',
-    desc: '喚醒軒轅古劍聖靈開啟太極八卦劍陣，萬劍齊發毀滅性打擊全體敵妖'
+    goldColor: '#E5BD5E',
+    desc: '5 幕電影召喚：天裂八卦 → 龍篆覺醒 → 百米軒轅巨劍墜擊天崩地裂'
   }
 };
 
@@ -45,8 +56,8 @@ export const LIMIT_BREAKS = {
     name: '無情歸元斬',
     subtitle: '陸離・極限奧義',
     type: 'damage_all',
-    hits: 4,
-    power: 2.45,
+    hits: 5,
+    power: 2.6,
     color: '#3B6E68',
     accent: '#B83B2E',
     quote: '紅塵皆斬，萬念歸元！'
@@ -55,8 +66,8 @@ export const LIMIT_BREAKS = {
     name: '九霄冰蓮滅',
     subtitle: '沈清霜・極限奧義',
     type: 'damage_all',
-    hits: 5,
-    power: 2.6,
+    hits: 6,
+    power: 2.75,
     color: '#46748A',
     accent: '#B68C3E',
     quote: '霜雪無情，九霄冰封！'
@@ -66,8 +77,8 @@ export const LIMIT_BREAKS = {
     subtitle: '林小桃・極限奧義',
     type: 'heal_and_damage',
     heal: 999,
-    hits: 3,
-    power: 1.75,
+    hits: 4,
+    power: 1.9,
     color: '#B83B2E',
     accent: '#3B6E68',
     quote: '青蓮護佑眾人，妖邪盡散！'
@@ -75,33 +86,36 @@ export const LIMIT_BREAKS = {
 };
 
 export class SummonCutsceneEngine {
-  constructor() {
-    this.images = new Map();
+  constructor(vfx3d = null) {
+    this.vfx3d = vfx3d;
+    this.images = new Map(); // url -> HTMLImageElement
     this.imagePromises = new Map();
     this.portraitCache = new Map();
-    this.current = null; // { mode: 'summon' | 'skill' | 'limit', ... }
+    this.current = null;
   }
 
-  _loadSummonImage(s) {
-    if (this.images.has(s.id)) return Promise.resolve(this.images.get(s.id));
-    if (this.imagePromises.has(s.id)) return this.imagePromises.get(s.id);
+  _loadImage(url) {
+    if (this.images.has(url)) return Promise.resolve(this.images.get(url));
+    if (this.imagePromises.has(url)) return this.imagePromises.get(url);
 
     const p = new Promise((resolve) => {
       const img = new Image();
       img.onload = () => {
-        if (img.naturalWidth > 0) this.images.set(s.id, img);
+        if (img.naturalWidth > 0) this.images.set(url, img);
         resolve(img.naturalWidth > 0 ? img : null);
       };
       img.onerror = () => resolve(null);
-      img.src = s.imgSrc;
+      img.src = url;
     });
-    this.imagePromises.set(s.id, p);
+    this.imagePromises.set(url, p);
     return p;
   }
 
   preload() {
     for (const s of Object.values(SUMMON_CATALOG)) {
-      this._loadSummonImage(s);
+      for (const url of Object.values(s.shots)) {
+        this._loadImage(url);
+      }
     }
   }
 
@@ -113,32 +127,41 @@ export class SummonCutsceneEngine {
     if (!this.current) return;
     const resolve = this.current.resolve;
     this.current = null;
+    this.vfx3d?.stop();
     if (typeof resolve === 'function') resolve({ skipped: true });
   }
 
+  _vibrate(pattern) {
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(pattern);
+      }
+    } catch {
+      // 不支援震動之裝置略過
+    }
+  }
+
   /**
-   * 播放全螢幕 FF7 風格召喚獸過場動畫（總長約 3.45 秒，支援隨時點擊略過）
+   * 播放真・FF7 電影級 5 幕多鏡頭召喚獸過場動畫（總長 6.35 秒，支援隨時略過）
    */
   async playSummon(summonId, casterName) {
     const meta = SUMMON_CATALOG[summonId] || SUMMON_CATALOG.phoenix;
-    // 確保行動網路下圖片已載入（最多等 0.8 秒不卡頓）
+    // 預載本召喚獸所有 3 張電影分鏡關鍵幀（最多等待 0.9 秒，不卡流程）
     await Promise.race([
-      this._loadSummonImage(meta),
-      new Promise((r) => setTimeout(r, 800))
+      Promise.all(Object.values(meta.shots).map((u) => this._loadImage(u))),
+      new Promise((r) => setTimeout(r, 900))
     ]);
 
-    const particles = [];
-    const count = meta.particleType === 'sword' ? 32 : 38;
-    for (let i = 0; i < count; i++) {
-      particles.push({
-        x: Math.random() * 1.25 - 0.1,
-        y: Math.random() * 1.25 - 0.1,
-        vx: meta.particleType === 'sword' ? -0.64 - Math.random() * 0.52 : -0.38 - Math.random() * 0.42,
-        vy: meta.particleType === 'sword' ? 0.52 + Math.random() * 0.42 : -0.18 + Math.random() * 0.36,
-        size: 0.7 + Math.random() * 0.9,
-        rot: Math.random() * Math.PI * 2,
-        rotSpd: (Math.random() - 0.5) * 5.2,
-        hueIdx: i % 3
+    this.vfx3d?.startSummon(meta.id);
+    this._vibrate([45, 30, 80]);
+
+    // 速度線（用於 Act 3 貼臉蓄力與 Act 5 爆發）
+    const speedLines = [];
+    for (let i = 0; i < 42; i++) {
+      speedLines.push({
+        angle: (i / 42) * Math.PI * 2 + Math.random() * 0.1,
+        inner: 0.16 + Math.random() * 0.24,
+        width: 1.4 + Math.random() * 3.2
       });
     }
 
@@ -148,41 +171,28 @@ export class SummonCutsceneEngine {
         meta,
         casterName,
         elapsed: 0,
-        duration: 3.45,
-        particles,
+        duration: 6.35,
+        speedLines,
+        hapticFlags: { act2: false, act3: false, act5: false },
         resolve
       };
     });
   }
 
   /**
-   * 播放全螢幕 FF7 召喚獸級「奇術奧義」過場動畫（總長約 2.15 秒，可隨時略過）
-   * - hero「破空劍訣」：青嵐劍域全螢幕八方連斬＋墨跡撕裂
-   * - shen「寒霜劍陣」：九霄冰陣展開＋漫天霜劍飛雨凌空貫穿
-   * - lin「青蓮靈療」：太虛青蓮層層盛放＋靈螢花瓣滿屏升騰
+   * 播放全螢幕 FF7 級「奇術奧義」過場動畫（2.25 秒，同步驅動 Three.js 3D 層）
    */
   playSkillCutscene(charId, skillName, casterName) {
     const style = CHAR_STYLES[charId] || CHAR_STYLES.hero;
-    const particles = [];
-    for (let i = 0; i < 34; i++) {
-      particles.push({
-        x: Math.random(),
-        y: Math.random(),
-        vx: charId === 'shen' ? -0.58 - Math.random() * 0.45 : (Math.random() - 0.5) * 0.35,
-        vy: charId === 'shen' ? 0.52 + Math.random() * 0.42 : -0.22 - Math.random() * 0.35,
-        size: 0.65 + Math.random() * 0.95,
-        rot: Math.random() * Math.PI * 2,
-        delay: Math.random() * 0.7,
-        hueIdx: i % 3
-      });
-    }
+    this.vfx3d?.startSkill(charId);
+    this._vibrate(40);
 
     const slashes = [
-      { angle: -0.45, cx: 0.45, cy: 0.45, t0: 0.42, color: '#3B6E68' },
-      { angle: 0.52, cx: 0.55, cy: 0.42, t0: 0.68, color: '#1F2428' },
-      { angle: -0.18, cx: 0.50, cy: 0.54, t0: 0.96, color: '#B68C3E' },
-      { angle: 0.85, cx: 0.48, cy: 0.48, t0: 1.24, color: '#B83B2E' },
-      { angle: -0.78, cx: 0.52, cy: 0.50, t0: 1.48, color: '#3B6E68' }
+      { angle: -0.48, cx: 0.44, cy: 0.45, t0: 0.36, color: '#3B6E68' },
+      { angle: 0.54, cx: 0.56, cy: 0.42, t0: 0.62, color: '#1F2428' },
+      { angle: -0.18, cx: 0.50, cy: 0.54, t0: 0.88, color: '#D4A84E' },
+      { angle: 0.85, cx: 0.48, cy: 0.48, t0: 1.15, color: '#B83B2E' },
+      { angle: -0.78, cx: 0.52, cy: 0.50, t0: 1.42, color: '#3B6E68' }
     ];
 
     return new Promise((resolve) => {
@@ -192,17 +202,16 @@ export class SummonCutsceneEngine {
         style,
         skillName,
         casterName,
-        particles,
         slashes,
         elapsed: 0,
-        duration: 2.15,
+        duration: 2.25,
         resolve
       };
     });
   }
 
   /**
-   * 播放 FF7 風格極限技（Limit Break）斜切特寫橫幅（總長約 1.35 秒）
+   * 播放 FF7 風格極限技（Limit Break）斜切特寫橫幅（1.45 秒）
    */
   playLimitCutIn(charId, limitMeta) {
     let portraitImg = this.portraitCache.get(charId);
@@ -211,15 +220,16 @@ export class SummonCutsceneEngine {
       portraitImg.src = getPortraitDataUrl(charId, 160);
       this.portraitCache.set(charId, portraitImg);
     }
+    this._vibrate([60, 40, 120]);
 
     const lines = [];
-    for (let i = 0; i < 22; i++) {
+    for (let i = 0; i < 24; i++) {
       lines.push({
         y: Math.random(),
-        len: 0.18 + Math.random() * 0.34,
-        speed: 1.4 + Math.random() * 1.6,
+        len: 0.2 + Math.random() * 0.35,
+        speed: 1.6 + Math.random() * 1.8,
         offset: Math.random(),
-        width: 1.5 + Math.random() * 3.2
+        width: 1.6 + Math.random() * 3.4
       });
     }
 
@@ -232,7 +242,7 @@ export class SummonCutsceneEngine {
         portraitImg,
         lines,
         elapsed: 0,
-        duration: 1.35,
+        duration: 1.45,
         resolve
       };
     });
@@ -243,21 +253,28 @@ export class SummonCutsceneEngine {
     const c = this.current;
     c.elapsed += dt;
 
-    if (c.mode === 'summon' || c.mode === 'skill') {
-      for (const p of c.particles) {
-        p.x += p.vx * dt;
-        p.y += p.vy * dt;
-        p.rot += (p.rotSpd || 2.2) * dt;
-        if (p.x < -0.18) p.x = 1.18;
-        if (p.x > 1.18) p.x = -0.15;
-        if (p.y > 1.18) p.y = -0.15;
-        if (p.y < -0.18) p.y = 1.15;
+    if (c.mode === 'summon') {
+      if (c.elapsed >= 1.05 && !c.hapticFlags.act2) {
+        c.hapticFlags.act2 = true;
+        this._vibrate(55);
       }
+      if (c.elapsed >= 2.45 && !c.hapticFlags.act3) {
+        c.hapticFlags.act3 = true;
+        this._vibrate([35, 35, 45, 35, 65]);
+      }
+      if (c.elapsed >= 4.02 && !c.hapticFlags.act5) {
+        c.hapticFlags.act5 = true;
+        this._vibrate([160, 45, 110, 40, 80]);
+      }
+      this.vfx3d?.updateAndRender(c.elapsed, dt);
+    } else if (c.mode === 'skill') {
+      this.vfx3d?.updateAndRender(c.elapsed, dt);
     }
 
     if (c.elapsed >= c.duration) {
       const resolve = c.resolve;
       this.current = null;
+      this.vfx3d?.stop();
       if (typeof resolve === 'function') resolve({ skipped: false });
     }
   }
@@ -265,7 +282,7 @@ export class SummonCutsceneEngine {
   render(ctx, w, h) {
     if (!this.current) return;
     if (this.current.mode === 'summon') {
-      this._renderSummon(ctx, w, h, this.current);
+      this._renderSummonCinema(ctx, w, h, this.current);
     } else if (this.current.mode === 'skill') {
       this._renderSkillCutscene(ctx, w, h, this.current);
     } else {
@@ -273,198 +290,265 @@ export class SummonCutsceneEngine {
     }
   }
 
-  _renderSummon(ctx, w, h, c) {
+  _drawCoverShot(ctx, img, w, h, zoom, panX, panY, rot = 0) {
+    if (!img || !img.naturalWidth) return false;
+    ctx.save();
+    ctx.translate(w * 0.5 + panX, h * 0.5 + panY);
+    if (rot) ctx.rotate(rot);
+    ctx.scale(zoom, zoom);
+    const imgAspect = img.naturalWidth / img.naturalHeight;
+    const viewAspect = w / h;
+    let dw = w;
+    let dh = h;
+    if (viewAspect > imgAspect) dh = w / imgAspect;
+    else dw = h * imgAspect;
+    ctx.drawImage(img, -dw * 0.5, -dh * 0.5, dw, dh);
+    ctx.restore();
+    return true;
+  }
+
+  _drawCinemaBars(ctx, w, h, accentColor) {
+    const barH = Math.round(h * 0.088);
+    ctx.fillStyle = 'rgba(20, 16, 13, 0.92)';
+    ctx.fillRect(0, 0, w, barH);
+    ctx.fillRect(0, h - barH, w, barH);
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(0, barH - 2, w, 2);
+    ctx.fillRect(0, h - barH, w, 2);
+    return barH;
+  }
+
+  /**
+   * 5 幕電影級多鏡頭水墨召喚（搭配上層 Three.js 真 3D 運鏡特效）
+   */
+  _renderSummonCinema(ctx, w, h, c) {
     const t = c.elapsed;
     const dur = c.duration;
     const meta = c.meta;
-    const img = this.images.get(meta.id);
+    const skyImg = this.images.get(meta.shots.sky) || this.images.get(meta.shots.hero);
+    const closeImg = this.images.get(meta.shots.close) || this.images.get(meta.shots.hero);
+    const impactImg = this.images.get(meta.shots.impact) || this.images.get(meta.shots.hero);
 
     ctx.save();
 
-    // === 階段 1 (0 ~ 0.65s)：水墨畫卷拉開＋八卦召喚陣急旋開啟 ===
-    if (t < 0.65) {
-      const p = t / 0.65;
+    // === ACT 1 (0.00 ~ 1.05s)：天裂破界・水墨時空裂縫 ===
+    if (t < 1.05) {
+      const p = t / 1.05;
       const ease = 1 - Math.pow(1 - p, 3);
-      ctx.fillStyle = `rgba(26, 22, 18, ${(0.92 * ease).toFixed(3)})`;
+      ctx.fillStyle = `rgba(18, 15, 13, ${(0.95 * Math.min(1, p * 2.5)).toFixed(3)})`;
       ctx.fillRect(0, 0, w, h);
 
+      // 中央深邃金墨漩渦（配合上層 Three.js 6 層 3D 八卦隧道）
       const cx = w * 0.5;
       const cy = h * 0.5;
-      const maxR = Math.min(w, h) * 0.46 * ease;
-
-      const grad = ctx.createRadialGradient(cx, cy, 8, cx, cy, Math.max(12, maxR));
-      grad.addColorStop(0, 'rgba(244, 236, 216, 0.96)');
-      grad.addColorStop(0.5, 'rgba(197, 154, 69, 0.48)');
-      grad.addColorStop(1, 'rgba(26, 22, 18, 0)');
+      const r = Math.max(20, Math.min(w, h) * 0.65 * ease);
+      const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, r);
+      grad.addColorStop(0, 'rgba(248, 236, 204, 0.92)');
+      grad.addColorStop(0.4, 'rgba(197, 154, 69, 0.36)');
+      grad.addColorStop(1, 'rgba(18, 15, 13, 0)');
       ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(cx, cy, Math.max(12, maxR), 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillRect(0, 0, w, h);
 
-      this._drawRotatingBagua(ctx, cx, cy, Math.max(16, maxR * 0.82), t * 3.6, meta.goldColor, 0.9 * ease);
-
-      ctx.globalAlpha = Math.min(1, p * 2.1);
-      ctx.font = '700 20px "Noto Serif TC", serif';
+      // 召喚真言書法浮現
+      ctx.globalAlpha = Math.min(1, p * 2.2) * (p > 0.82 ? (1 - p) / 0.18 : 1);
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#F4ECD8';
-      ctx.fillText(`${c.casterName}・開啟上古召喚古卷`, cx, cy - 28);
+      ctx.font = '700 18px "Noto Serif TC", serif';
+      ctx.fillStyle = '#E7D5AE';
+      ctx.fillText(`【上古召喚】${c.casterName}・撕裂蒼穹`, cx, cy - 34);
 
-      ctx.font = '700 44px "Ma Shan Zheng", "Noto Serif TC", serif';
-      ctx.strokeStyle = '#1F2428';
-      ctx.lineWidth = 4.5;
+      ctx.font = '700 50px "Ma Shan Zheng", "Noto Serif TC", serif';
+      ctx.strokeStyle = '#181411';
+      ctx.lineWidth = 6;
       ctx.strokeText(meta.name, cx, cy + 26);
-      ctx.fillStyle = '#F4E2B8';
+      ctx.fillStyle = '#F7E7BE';
       ctx.fillText(meta.name, cx, cy + 26);
 
+      this._drawCinemaBars(ctx, w, h, meta.goldColor);
+
+      // 切鏡前白光閃切
+      if (p > 0.88) {
+        ctx.fillStyle = `rgba(248, 240, 220, ${(((p - 0.88) / 0.12) * 0.92).toFixed(3)})`;
+        ctx.fillRect(0, 0, w, h);
+      }
       ctx.restore();
       return;
     }
 
-    // === 階段 2 (0.65s ~ 2.75s)：全螢幕手繪水墨召喚獸運鏡＋靈光脈動＋飛羽／萬劍雨 ===
-    const p2 = Math.min(1, (t - 0.65) / 2.1);
-    const zoom = 1.02 + Math.sin(p2 * Math.PI * 0.65) * 0.16;
-    const panX = (meta.id === 'phoenix' ? -1 : 1) * (p2 - 0.45) * 42;
-    const panY = (0.45 - p2) * 22;
-    const microShake = p2 > 0.25 && p2 < 0.88 ? Math.sin(t * 52) * 2.8 : 0;
+    // === ACT 2 (1.05 ~ 2.45s)：遠景巨神穿雲降臨（低仰角由山巔仰視蒼穹） ===
+    if (t < 2.45) {
+      const p = (t - 1.05) / 1.4;
+      const ease = 1 - Math.pow(1 - p, 2);
+      const zoom = 1.18 - ease * 0.12; // 由微距拉出展現整片山巒與巨神壓迫感！
+      const panY = (0.5 - ease) * 38;
+      const panX = (meta.id === 'phoenix' ? -1 : 1) * (ease - 0.5) * 26;
 
-    ctx.fillStyle = '#211C18';
-    ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#1C1815';
+      ctx.fillRect(0, 0, w, h);
+      this._drawCoverShot(ctx, skyImg, w, h, zoom, panX, panY, (ease - 0.5) * 0.025);
 
-    ctx.save();
-    ctx.translate(w * 0.5 + panX + microShake, h * 0.5 + panY - microShake * 0.6);
-    ctx.scale(zoom, zoom);
+      // 四角電影壓暗凸顯天穹巨光
+      const vig = ctx.createRadialGradient(w * 0.5, h * 0.42, h * 0.25, w * 0.5, h * 0.5, w * 0.65);
+      vig.addColorStop(0, 'rgba(0,0,0,0)');
+      vig.addColorStop(1, 'rgba(18,14,10,0.52)');
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, w, h);
 
-    if (img && img.naturalWidth > 0) {
-      const imgAspect = img.naturalWidth / img.naturalHeight;
-      const viewAspect = w / h;
-      let dw = w;
-      let dh = h;
-      if (viewAspect > imgAspect) {
-        dh = w / imgAspect;
-      } else {
-        dw = h * imgAspect;
+      const barH = this._drawCinemaBars(ctx, w, h, meta.goldColor);
+
+      // 電影台詞字幕條
+      ctx.textAlign = 'center';
+      ctx.font = '700 16px "Noto Serif TC", serif';
+      ctx.fillStyle = '#F4ECD8';
+      ctx.fillText(
+        meta.id === 'phoenix' ? '「雲海撕裂——太虛神禽自九霄俯臨青嵐！」' : '「蒼穹八卦洞開——上古軒轅巨劍破雲降世！」',
+        w * 0.5,
+        h - barH * 0.34
+      );
+
+      // 進入 Act 2 的柔光退散 + 切入 Act 3 前硬切閃幀
+      if (p < 0.14) {
+        ctx.fillStyle = `rgba(248, 240, 220, ${((1 - p / 0.14) * 0.88).toFixed(3)})`;
+        ctx.fillRect(0, 0, w, h);
+      } else if (p > 0.92) {
+        ctx.fillStyle = `rgba(248, 240, 220, ${(((p - 0.92) / 0.08) * 0.78).toFixed(3)})`;
+        ctx.fillRect(0, 0, w, h);
       }
-      ctx.drawImage(img, -dw * 0.5, -dh * 0.5, dw, dh);
-    } else {
-      const fallback = ctx.createRadialGradient(0, 0, 20, 0, 0, w * 0.65);
-      fallback.addColorStop(0, '#F4ECD8');
-      fallback.addColorStop(0.55, meta.primaryColor);
-      fallback.addColorStop(1, '#1F2428');
-      ctx.fillStyle = fallback;
-      ctx.fillRect(-w * 0.5, -h * 0.5, w, h);
+      ctx.restore();
+      return;
     }
-    ctx.restore();
 
-    // 旋轉水墨金光射線（強化動態大招震撼感）
-    ctx.save();
-    ctx.translate(w * 0.5, h * 0.45);
-    ctx.rotate(t * 0.35);
-    ctx.globalAlpha = 0.16 + Math.sin(t * 7) * 0.06;
-    ctx.fillStyle = '#F6E7BE';
-    for (let i = 0; i < 10; i++) {
-      ctx.rotate((Math.PI * 2) / 10);
+    // === ACT 3 (2.45 ~ 3.80s)：貼臉極限特寫・蓄力威壓（瞳火咆哮／龍篆燃亮） ===
+    if (t < 3.80) {
+      const p = (t - 2.45) / 1.35;
+      const shake = (1.5 + p * 8.5);
+      const sx = Math.sin(t * 74) * shake;
+      const sy = Math.cos(t * 63) * shake * 0.7;
+      const zoom = 1.04 + Math.pow(p, 1.4) * 0.24; // 鏡頭猛烈推進壓迫！
+
+      ctx.fillStyle = '#191411';
+      ctx.fillRect(0, 0, w, h);
+      this._drawCoverShot(ctx, closeImg, w, h, zoom, sx, sy, -0.025 + p * 0.04);
+
+      // 放射狀水墨集氣速度線（匯聚向核心）
+      const fx = meta.id === 'phoenix' ? w * 0.68 : w * 0.42;
+      const fy = h * 0.56;
+      ctx.save();
+      ctx.strokeStyle = meta.id === 'phoenix' ? 'rgba(245, 200, 120, 0.36)' : 'rgba(244, 232, 185, 0.36)';
+      for (const ln of c.speedLines) {
+        const r1 = Math.max(w, h) * (ln.inner * (1.1 - p * 0.5));
+        const r2 = Math.max(w, h) * 0.78;
+        ctx.lineWidth = ln.width * (0.6 + p);
+        ctx.beginPath();
+        ctx.moveTo(fx + Math.cos(ln.angle) * r1, fy + Math.sin(ln.angle) * r1);
+        ctx.lineTo(fx + Math.cos(ln.angle) * r2, fy + Math.sin(ln.angle) * r2);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      const barH = this._drawCinemaBars(ctx, w, h, '#B83B2E');
+      ctx.textAlign = 'center';
+      ctx.font = '700 16px "Noto Serif TC", serif';
+      ctx.fillStyle = '#F7DFB0';
+      ctx.fillText(
+        meta.id === 'phoenix' ? '「萬火歸喉——焚天劍羽・極限蓄能！」' : '「龍篆盡燃——萬劍共鳴・準備貫穿大地！」',
+        w * 0.5,
+        h - barH * 0.34
+      );
+
+      if (p < 0.1) {
+        ctx.fillStyle = `rgba(248, 240, 220, ${((1 - p / 0.1) * 0.72).toFixed(3)})`;
+        ctx.fillRect(0, 0, w, h);
+      }
+      ctx.restore();
+      return;
+    }
+
+    // === ACT 4 (3.80 ~ 4.02s)：0.22 秒死寂頓幀（FF7 靈魂：爆發前高反差水墨剪影靜止！） ===
+    if (t < 4.02) {
+      const p = (t - 3.80) / 0.22;
+      ctx.fillStyle = p < 0.55 ? '#181411' : '#F6ECD4';
+      ctx.fillRect(0, 0, w, h);
+
+      // 十字星芒閃光壓縮至極點
+      const cx = w * 0.5;
+      const cy = h * 0.5;
+      const len = w * (0.65 - p * 0.4);
+      ctx.fillStyle = p < 0.55 ? '#F6ECD4' : '#B83B2E';
       ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(w * 0.8, -18);
-      ctx.lineTo(w * 0.8, 18);
-      ctx.closePath();
+      ctx.ellipse(cx, cy, Math.max(8, len), 4, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, cy, 4, Math.max(8, len * 0.45), 0, 0, Math.PI * 2);
       ctx.fill();
+
+      this._drawCinemaBars(ctx, w, h, '#B83B2E');
+      ctx.restore();
+      return;
     }
-    ctx.restore();
 
-    // 電影寬銀幕上下卷軸墨框
-    const barH = Math.round(h * 0.085);
-    ctx.fillStyle = 'rgba(26, 22, 18, 0.88)';
-    ctx.fillRect(0, 0, w, barH);
-    ctx.fillRect(0, h - barH, w, barH);
-    ctx.fillStyle = meta.goldColor;
-    ctx.fillRect(0, barH - 2, w, 2);
-    ctx.fillRect(0, h - barH, w, 2);
+    // === ACT 5 & ACT 6 (4.02 ~ 6.35s)：滅世大爆發！重擊後座震動＋書法奧義總標題＋回戰場 ===
+    const p5 = Math.min(1, (t - 4.02) / (dur - 4.02));
+    const impactShake = Math.max(0, 1 - p5 * 1.35) * 14;
+    const sx = Math.sin(t * 82) * impactShake;
+    const sy = Math.cos(t * 71) * impactShake * 0.85;
+    // 撞擊瞬間鏡頭劇烈彈回拉遠，呈現毀天滅地全景！
+    const zoom = 1.24 - Math.min(1, p5 * 2.2) * 0.22;
 
-    // 旋轉八卦召喚法陣光輪
-    this._drawRotatingBagua(
-      ctx,
-      w * 0.5,
-      h * 0.48,
-      Math.min(w, h) * (meta.id === 'sword' ? 0.41 : 0.32),
-      t * (meta.id === 'sword' ? 1.65 : -1.1),
-      meta.id === 'sword' ? '#E8C97A' : '#F4ECD8',
-      meta.id === 'sword' ? 0.46 : 0.24
-    );
+    ctx.fillStyle = '#1D1814';
+    ctx.fillRect(0, 0, w, h);
+    this._drawCoverShot(ctx, impactImg, w, h, zoom, sx, sy, 0);
 
-    // 前景高速飛羽／萬劍齊飛粒子
-    this._renderSummonParticles(ctx, w, h, c);
+    // 爆發暖金宣紙高光沖刷（前 0.26 秒）
+    if (t < 4.28) {
+      const f = 1 - (t - 4.02) / 0.26;
+      ctx.fillStyle = `rgba(250, 242, 222, ${(f * 0.94).toFixed(3)})`;
+      ctx.fillRect(0, 0, w, h);
+    }
 
-    // 左下書法大字標題＋硃砂印章
-    const titleIn = Math.min(1, (t - 0.72) / 0.35);
+    const barH = this._drawCinemaBars(ctx, w, h, meta.goldColor);
+
+    // 左下磅礴書法奧義橫幅＋硃砂大印
+    const titleIn = Math.min(1, (t - 4.18) / 0.28);
     if (titleIn > 0) {
-      const slideX = (1 - Math.pow(1 - titleIn, 3)) * 46 - 46;
+      const slideX = (1 - Math.pow(1 - titleIn, 3)) * 64 - 64;
       ctx.save();
       ctx.globalAlpha = titleIn;
       ctx.translate(slideX, 0);
 
-      const bannerY = h - barH - 72;
-      const bGrad = ctx.createLinearGradient(0, bannerY, w * 0.68, bannerY);
-      bGrad.addColorStop(0, 'rgba(244, 236, 216, 0.95)');
-      bGrad.addColorStop(0.75, 'rgba(244, 236, 216, 0.84)');
+      const bannerY = h - barH - 76;
+      const bGrad = ctx.createLinearGradient(0, bannerY, w * 0.72, bannerY);
+      bGrad.addColorStop(0, 'rgba(244, 236, 216, 0.96)');
+      bGrad.addColorStop(0.74, 'rgba(244, 236, 216, 0.86)');
       bGrad.addColorStop(1, 'rgba(244, 236, 216, 0)');
       ctx.fillStyle = bGrad;
-      ctx.fillRect(0, bannerY, w * 0.7, 58);
+      ctx.fillRect(0, bannerY, w * 0.74, 62);
 
       ctx.fillStyle = '#B83B2E';
-      ctx.fillRect(0, bannerY, w * 0.56, 2.5);
-      ctx.fillRect(0, bannerY + 56, w * 0.5, 2);
+      ctx.fillRect(0, bannerY, w * 0.58, 3);
+      ctx.fillRect(0, bannerY + 59, w * 0.52, 2.5);
 
       ctx.fillStyle = '#B83B2E';
-      ctx.fillRect(22, bannerY + 11, 34, 34);
+      ctx.fillRect(22, bannerY + 12, 38, 38);
       ctx.strokeStyle = '#F4ECD8';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(24.5, bannerY + 13.5, 29, 29);
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(24.5, bannerY + 14.5, 33, 33);
       ctx.fillStyle = '#F4ECD8';
-      ctx.font = '700 20px "Noto Serif TC", serif';
+      ctx.font = '700 22px "Noto Serif TC", serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(meta.seal, 39, bannerY + 29);
+      ctx.fillText(meta.seal, 41, bannerY + 32);
 
       ctx.textAlign = 'left';
       ctx.textBaseline = 'alphabetic';
-      ctx.font = '700 34px "Ma Shan Zheng", "Noto Serif TC", serif';
+      ctx.font = '700 38px "Ma Shan Zheng", "Noto Serif TC", serif';
       ctx.fillStyle = '#1F2428';
-      ctx.fillText(`${meta.name}・${meta.title}`, 68, bannerY + 41);
-
+      ctx.fillText(`${meta.name}・${meta.title}`, 72, bannerY + 44);
       ctx.restore();
     }
 
-    // 階段 1 -> 2 柔光銜接
-    if (t < 0.95) {
-      const flash = 1 - (t - 0.65) / 0.3;
-      ctx.fillStyle = `rgba(244, 236, 216, ${(Math.max(0, flash) * 0.78).toFixed(3)})`;
-      ctx.fillRect(0, 0, w, h);
-    }
-
-    // === 階段 3 (2.7s ~ 3.45s)：天降衝擊光柱＋宣紙高光淡出回戰場 ===
-    if (t > 2.7) {
-      const p3 = Math.min(1, (t - 2.7) / (dur - 2.7));
-      // 中央破空金墨光柱
-      const beamW = Math.max(24, w * 0.38 * Math.sin(p3 * Math.PI));
-      const beamGrad = ctx.createLinearGradient(w * 0.5 - beamW * 0.5, 0, w * 0.5 + beamW * 0.5, 0);
-      beamGrad.addColorStop(0, 'rgba(244, 236, 216, 0)');
-      beamGrad.addColorStop(0.5, 'rgba(244, 236, 216, 0.92)');
-      beamGrad.addColorStop(1, 'rgba(244, 236, 216, 0)');
-      ctx.fillStyle = beamGrad;
-      ctx.fillRect(w * 0.5 - beamW * 0.5, 0, beamW, h);
-
-      // 衝擊圓環擴張
-      ctx.strokeStyle = meta.goldColor;
-      ctx.lineWidth = 9 * (1 - p3) + 2;
-      ctx.globalAlpha = 1 - p3 * 0.55;
-      ctx.beginPath();
-      ctx.arc(w * 0.5, h * 0.5, p3 * Math.max(w, h) * 0.78, 0, Math.PI * 2);
-      ctx.stroke();
-
-      const paperAlpha = p3 < 0.62 ? p3 / 0.62 : 1 - (p3 - 0.62) / 0.38;
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = `rgba(244, 236, 216, ${(Math.max(0, paperAlpha) * 0.95).toFixed(3)})`;
+    // Act 6 最後 0.5 秒：宣紙金光柔和過渡回到震動中的戰場
+    if (t > dur - 0.5) {
+      const fp = (t - (dur - 0.5)) / 0.5;
+      const paperAlpha = fp < 0.55 ? fp / 0.55 : 1 - (fp - 0.55) / 0.45;
+      ctx.fillStyle = `rgba(244, 236, 216, ${(Math.max(0, paperAlpha) * 0.96).toFixed(3)})`;
       ctx.fillRect(0, 0, w, h);
     }
 
@@ -472,131 +556,42 @@ export class SummonCutsceneEngine {
   }
 
   /**
-   * 全螢幕 FF7 召喚獸級「奇術」動畫演出（陸離破空劍訣 / 沈清霜寒霜劍陣 / 林小桃青蓮靈療）
+   * 奇術全螢幕奧義演出（搭配 Three.js 3D 八卦與飛劍／花瓣）
    */
   _renderSkillCutscene(ctx, w, h, c) {
     const t = c.elapsed;
     const dur = c.duration;
     const p = Math.min(1, t / dur);
-    const enter = Math.min(1, t / 0.25);
+    const enter = Math.min(1, t / 0.22);
     const cx = w * 0.5;
     const cy = h * 0.48;
 
     ctx.save();
 
-    // 1. 角色專屬水墨山水意境全螢幕底幕
-    const bg = ctx.createRadialGradient(cx, cy, 24, cx, cy, w * 0.72);
+    const bg = ctx.createRadialGradient(cx, cy, 24, cx, cy, w * 0.75);
     if (c.charId === 'shen') {
       bg.addColorStop(0, '#EBF3F5');
-      bg.addColorStop(0.55, '#598296');
-      bg.addColorStop(1, '#1E2E38');
+      bg.addColorStop(0.55, '#4A7387');
+      bg.addColorStop(1, '#16242C');
     } else if (c.charId === 'lin') {
       bg.addColorStop(0, '#F7EFE0');
-      bg.addColorStop(0.55, '#6B998B');
-      bg.addColorStop(1, '#263D38');
+      bg.addColorStop(0.55, '#5C8C7E');
+      bg.addColorStop(1, '#1F332E');
     } else {
       bg.addColorStop(0, '#F2E7CE');
-      bg.addColorStop(0.55, '#3E6963');
-      bg.addColorStop(1, '#1B2226');
+      bg.addColorStop(0.55, '#355D57');
+      bg.addColorStop(1, '#151B1F');
     }
-    ctx.globalAlpha = Math.min(1, enter * 1.1);
+    ctx.globalAlpha = Math.min(1, enter * 1.15);
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
-    // 2. 各自客製的全螢幕動態視覺核心
-    if (c.charId === 'lin') {
-      // 林小桃「青蓮靈療」：巨型多層水墨青蓮在畫面中央旋轉綻放＋花瓣與靈螢飛昇
-      const bloom = Math.min(1, t / 1.05);
-      const maxR = Math.min(w, h) * 0.42 * (0.35 + bloom * 0.65);
-
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(t * 0.45);
-      // 外層 12 瓣青蓮
-      for (let i = 0; i < 12; i++) {
-        ctx.save();
-        ctx.rotate((i / 12) * Math.PI * 2);
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(122, 179, 163, 0.85)' : 'rgba(235, 166, 174, 0.78)';
-        ctx.strokeStyle = '#2B544F';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.quadraticCurveTo(maxR * 0.48, -maxR * 0.28, maxR, 0);
-        ctx.quadraticCurveTo(maxR * 0.48, maxR * 0.28, 0, 0);
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-      }
-      // 內層 8 瓣宣紙金邊蓮心
-      ctx.rotate(-t * 0.8);
-      for (let i = 0; i < 8; i++) {
-        ctx.save();
-        ctx.rotate((i / 8) * Math.PI * 2);
-        ctx.fillStyle = 'rgba(244, 236, 216, 0.92)';
-        ctx.strokeStyle = '#B68C3E';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.quadraticCurveTo(maxR * 0.28, -maxR * 0.16, maxR * 0.56, 0);
-        ctx.quadraticCurveTo(maxR * 0.28, maxR * 0.16, 0, 0);
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-      }
-      ctx.restore();
-
-      // 飄昇靈瓣
-      for (const pt of c.particles) {
-        ctx.save();
-        ctx.translate(pt.x * w, pt.y * h);
-        ctx.rotate(pt.rot);
-        ctx.fillStyle = pt.hueIdx === 0 ? '#F4ECD8' : pt.hueIdx === 1 ? '#E597A1' : '#7AB8A7';
-        ctx.beginPath();
-        ctx.ellipse(0, 0, 10 * pt.size, 5 * pt.size, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
-    } else if (c.charId === 'shen') {
-      // 沈清霜「寒霜劍陣」：巨型寒霜八卦陣凌空展開＋漫天霜劍雨傾瀉
-      this._drawRotatingBagua(ctx, cx, cy, Math.min(w, h) * 0.42, t * 2.1, '#E6F4F8', 0.72);
-      this._drawRotatingBagua(ctx, cx, cy, Math.min(w, h) * 0.26, -t * 2.8, '#B6D9E6', 0.58);
-
-      for (const pt of c.particles) {
-        const px = pt.x * w;
-        const py = pt.y * h;
-        const ang = Math.atan2(pt.vy, pt.vx);
-        ctx.save();
-        ctx.translate(px, py);
-        ctx.rotate(ang);
-        ctx.scale(pt.size * 1.15, pt.size * 1.15);
-        ctx.strokeStyle = 'rgba(218, 240, 248, 0.65)';
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.moveTo(-55, 0);
-        ctx.lineTo(12, 0);
-        ctx.stroke();
-        ctx.fillStyle = '#F5FBFC';
-        ctx.strokeStyle = '#2B5B70';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(26, 0);
-        ctx.lineTo(-14, -4.5);
-        ctx.lineTo(-22, 0);
-        ctx.lineTo(-14, 4.5);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-      }
-    } else {
-      // 陸離「破空劍訣」：旋轉青嵐八卦劍氣＋五道全螢幕巨型書法劍氣連環斬裂
-      this._drawRotatingBagua(ctx, cx, cy, Math.min(w, h) * 0.36, t * 2.4, '#D9C28E', 0.5);
-
+    if (c.charId === 'hero') {
       for (const sl of c.slashes) {
         if (t < sl.t0) continue;
         const age = t - sl.t0;
         if (age > 0.72) continue;
-        const sp = Math.min(1, age / 0.14);
+        const sp = Math.min(1, age / 0.12);
         const fade = age > 0.3 ? Math.max(0, 1 - (age - 0.3) / 0.42) : 1;
 
         ctx.save();
@@ -604,9 +599,9 @@ export class SummonCutsceneEngine {
         ctx.rotate(sl.angle);
         ctx.globalAlpha = fade;
 
-        const halfLen = w * 0.62 * sp;
+        const halfLen = w * 0.65 * sp;
         ctx.strokeStyle = sl.color;
-        ctx.lineWidth = 22 * fade;
+        ctx.lineWidth = 24 * fade;
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.moveTo(-halfLen, 0);
@@ -621,17 +616,30 @@ export class SummonCutsceneEngine {
         ctx.stroke();
         ctx.restore();
       }
+    } else if (c.charId === 'lin') {
+      const bloom = Math.min(1, t / 0.95);
+      const maxR = Math.min(w, h) * 0.42 * (0.3 + bloom * 0.7);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(t * 0.55);
+      for (let i = 0; i < 12; i++) {
+        ctx.save();
+        ctx.rotate((i / 12) * Math.PI * 2);
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(122, 179, 163, 0.85)' : 'rgba(235, 166, 174, 0.78)';
+        ctx.strokeStyle = '#2B544F';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(maxR * 0.48, -maxR * 0.28, maxR, 0);
+        ctx.quadraticCurveTo(maxR * 0.48, maxR * 0.28, 0, 0);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
     }
 
-    // 3. 電影寬銀幕上下墨框＋左下書法招式名牌
-    const barH = Math.round(h * 0.085);
-    ctx.fillStyle = 'rgba(24, 20, 16, 0.88)';
-    ctx.fillRect(0, 0, w, barH);
-    ctx.fillRect(0, h - barH, w, barH);
-    ctx.fillStyle = '#B83B2E';
-    ctx.fillRect(0, barH - 2, w, 2);
-    ctx.fillRect(0, h - barH, w, 2);
-
+    const barH = this._drawCinemaBars(ctx, w, h, '#B83B2E');
     const bannerY = h - barH - 68;
     const bGrad = ctx.createLinearGradient(0, bannerY, w * 0.64, bannerY);
     bGrad.addColorStop(0, 'rgba(244, 236, 216, 0.95)');
@@ -657,7 +665,6 @@ export class SummonCutsceneEngine {
     ctx.font = '700 32px "Ma Shan Zheng", "Noto Serif TC", serif';
     ctx.fillText(`${c.casterName}・${c.skillName}`, 68, bannerY + 39);
 
-    // 4. 結尾宣紙柔光收束回到戰場
     if (p > 0.78) {
       const fp = (p - 0.78) / 0.22;
       const paperAlpha = fp < 0.6 ? fp / 0.6 : 1 - (fp - 0.6) / 0.4;
@@ -668,110 +675,17 @@ export class SummonCutsceneEngine {
     ctx.restore();
   }
 
-  _renderSummonParticles(ctx, w, h, c) {
-    const meta = c.meta;
-    for (const p of c.particles) {
-      const px = p.x * w;
-      const py = p.y * h;
-      ctx.save();
-      ctx.translate(px, py);
-
-      if (meta.particleType === 'sword') {
-        const ang = Math.atan2(p.vy, p.vx);
-        ctx.rotate(ang);
-        ctx.scale(p.size, p.size);
-        ctx.strokeStyle = 'rgba(232, 201, 122, 0.62)';
-        ctx.lineWidth = 4.2;
-        ctx.beginPath();
-        ctx.moveTo(-62, 0);
-        ctx.lineTo(10, 0);
-        ctx.stroke();
-
-        ctx.fillStyle = '#F7F0DC';
-        ctx.strokeStyle = '#7A583B';
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.moveTo(26, 0);
-        ctx.lineTo(-14, -4.5);
-        ctx.lineTo(-22, 0);
-        ctx.lineTo(-14, 4.5);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-      } else {
-        ctx.rotate(p.rot);
-        ctx.scale(p.size, p.size);
-        const colors = ['rgba(59, 110, 104, 0.88)', 'rgba(184, 59, 46, 0.84)', 'rgba(212, 168, 78, 0.9)'];
-        ctx.fillStyle = colors[p.hueIdx];
-        ctx.strokeStyle = 'rgba(244, 236, 216, 0.78)';
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.moveTo(22, 0);
-        ctx.quadraticCurveTo(0, -7.5, -24, 0);
-        ctx.quadraticCurveTo(0, 7.5, 22, 0);
-        ctx.fill();
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-  }
-
-  _drawRotatingBagua(ctx, cx, cy, r, angle, color, alpha) {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(angle);
-    ctx.globalAlpha = alpha;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2.6;
-
-    ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.beginPath();
-    for (let i = 0; i < 8; i++) {
-      const a1 = (i / 8) * Math.PI * 2;
-      const a2 = ((i + 3) / 8) * Math.PI * 2;
-      ctx.moveTo(Math.cos(a1) * r * 0.78, Math.sin(a1) * r * 0.78);
-      ctx.lineTo(Math.cos(a2) * r * 0.78, Math.sin(a2) * r * 0.78);
-    }
-    ctx.stroke();
-
-    for (let i = 0; i < 8; i++) {
-      ctx.save();
-      ctx.rotate((i / 8) * Math.PI * 2);
-      ctx.fillStyle = color;
-      for (let b = 0; b < 3; b++) {
-        const y = -r * 0.93 + b * 4.5;
-        if ((i + b) % 2 === 0) {
-          ctx.fillRect(-10, y, 20, 2);
-        } else {
-          ctx.fillRect(-10, y, 8, 2);
-          ctx.fillRect(2, y, 8, 2);
-        }
-      }
-      ctx.restore();
-    }
-
-    ctx.restore();
-  }
-
   _renderLimitCutIn(ctx, w, h, c) {
     const p = Math.min(1, c.elapsed / c.duration);
-    const enter = Math.min(1, p / 0.18);
+    const enter = Math.min(1, p / 0.16);
     const exit = p > 0.8 ? (1 - p) / 0.2 : 1;
     const alpha = Math.min(1, enter * exit);
 
     ctx.save();
-    ctx.fillStyle = `rgba(24, 20, 16, ${(0.52 * alpha).toFixed(3)})`;
+    ctx.fillStyle = `rgba(20, 16, 13, ${(0.58 * alpha).toFixed(3)})`;
     ctx.fillRect(0, 0, w, h);
 
-    const bandH = Math.min(156, h * 0.38);
+    const bandH = Math.min(162, h * 0.4);
     const cy = h * 0.46;
 
     ctx.save();
@@ -789,11 +703,8 @@ export class SummonCutsceneEngine {
     ctx.fillStyle = '#B83B2E';
     ctx.fillRect(-w * 0.65, -bandH * 0.5, w * 1.3, 4);
     ctx.fillRect(-w * 0.65, bandH * 0.5 - 4, w * 1.3, 4);
-    ctx.fillStyle = '#1F2428';
-    ctx.fillRect(-w * 0.65, -bandH * 0.5 + 6, w * 1.3, 1.5);
-    ctx.fillRect(-w * 0.65, bandH * 0.5 - 7.5, w * 1.3, 1.5);
 
-    ctx.strokeStyle = 'rgba(31, 36, 40, 0.18)';
+    ctx.strokeStyle = 'rgba(31, 36, 40, 0.2)';
     for (const ln of c.lines) {
       const lx = (((ln.offset - c.elapsed * ln.speed) % 1) + 1) % 1;
       const x1 = (lx - 0.5) * w * 1.2;
@@ -805,9 +716,9 @@ export class SummonCutsceneEngine {
       ctx.stroke();
     }
 
-    const slidePortrait = (1 - Math.pow(1 - enter, 3)) * 50;
-    const pSize = bandH * 0.88;
-    const px = w * 0.24 + (50 - slidePortrait);
+    const slidePortrait = (1 - Math.pow(1 - enter, 3)) * 54;
+    const pSize = bandH * 0.9;
+    const px = w * 0.24 + (54 - slidePortrait);
     if (c.portraitImg && c.portraitImg.complete && c.portraitImg.naturalWidth > 0) {
       ctx.save();
       ctx.beginPath();
@@ -816,39 +727,39 @@ export class SummonCutsceneEngine {
       ctx.drawImage(c.portraitImg, px - pSize * 0.5, -pSize * 0.5, pSize, pSize);
       ctx.restore();
       ctx.strokeStyle = '#B83B2E';
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 3.5;
       ctx.beginPath();
       ctx.arc(px, 0, pSize * 0.48, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    const textSlide = (1 - Math.pow(1 - enter, 3)) * -44 + 44;
+    const textSlide = (1 - Math.pow(1 - enter, 3)) * -48 + 48;
     const tx = -w * 0.34 - textSlide;
 
     ctx.fillStyle = '#B83B2E';
-    ctx.fillRect(tx - 54, -30, 42, 42);
+    ctx.fillRect(tx - 56, -32, 44, 44);
     ctx.strokeStyle = '#F4ECD8';
     ctx.lineWidth = 1.6;
-    ctx.strokeRect(tx - 51, -27, 36, 36);
+    ctx.strokeRect(tx - 53, -29, 38, 38);
     ctx.fillStyle = '#F4ECD8';
-    ctx.font = '700 24px "Ma Shan Zheng", "Noto Serif TC", serif';
+    ctx.font = '700 26px "Ma Shan Zheng", "Noto Serif TC", serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('極', tx - 33, -8);
+    ctx.fillText('極', tx - 34, -9);
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = '#B83B2E';
     ctx.font = '700 13px "Noto Serif TC", serif';
-    ctx.fillText(c.meta.subtitle, tx, -20);
+    ctx.fillText(c.meta.subtitle, tx, -22);
 
     ctx.fillStyle = '#1F2428';
-    ctx.font = '700 42px "Ma Shan Zheng", "Noto Serif TC", serif';
+    ctx.font = '700 44px "Ma Shan Zheng", "Noto Serif TC", serif';
     ctx.fillText(c.meta.name, tx, 20);
 
     ctx.fillStyle = '#5A3F29';
     ctx.font = '700 14px "Noto Serif TC", serif';
-    ctx.fillText(`「${c.meta.quote}」`, tx, 44);
+    ctx.fillText(`「${c.meta.quote}」`, tx, 46);
 
     ctx.restore();
     ctx.restore();

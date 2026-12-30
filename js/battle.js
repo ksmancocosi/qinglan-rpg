@@ -10,17 +10,18 @@ import {
   drawChibiSprite,
   drawDemonSprite,
   getPortraitDataUrl
-} from './entities.js?v=20261230a';
+} from './entities.js?v=3.0';
 import {
   SUMMON_CATALOG,
   LIMIT_BREAKS,
   SummonCutsceneEngine
-} from './summon.js?v=20261230a';
+} from './summon.js?v=3.0';
 
 export class InkBattleSystem {
-  constructor({ state, audio, hudEls, onBattleEnd }) {
+  constructor({ state, audio, vfx3d = null, hudEls, onBattleEnd }) {
     this.state = state;
     this.audio = audio;
+    this.vfx3d = vfx3d;
     this.els = hudEls;
     this.onBattleEnd = onBattleEnd;
 
@@ -33,8 +34,19 @@ export class InkBattleSystem {
     this.shakeMag = 0;
     this.dimAlpha = 0; // 施展奇術時的戲劇性水墨聚光微暗
 
-    // FF7 風格全螢幕召喚獸過場＆極限技切入引擎
-    this.cutscene = new SummonCutsceneEngine();
+    // FF7 風格動態戰鬥運鏡與頓幀（Hit-Stop）系統
+    this.camZoom = 1.02;
+    this.targetZoom = 1.02;
+    this.camX = 0.5;
+    this.targetCamX = 0.5;
+    this.camY = 0.54;
+    this.targetCamY = 0.54;
+    this.camTilt = 0;
+    this.targetTilt = 0;
+    this.hitStopTimer = 0;
+
+    // FF7 風格 5 幕電影級全螢幕召喚獸＆Three.js 3D 特效引擎
+    this.cutscene = new SummonCutsceneEngine(this.vfx3d);
     this.cutscene.preload();
 
     // 手繪幽篁竹林戰場背景
@@ -94,7 +106,9 @@ export class InkBattleSystem {
 
     this.els.btnSkipCutscene?.addEventListener('click', () => {
       this.audio.playJadeChime(9);
+      this.audio.stopSummonEpic?.();
       this.cutscene.skip();
+      if (this.active) this.audio.startAmbient('battle');
     });
   }
 
@@ -103,6 +117,15 @@ export class InkBattleSystem {
     this.phase = 'atb';
     this.time = 0;
     this.dimAlpha = 0;
+    this.hitStopTimer = 0;
+    this.camZoom = 1.02;
+    this.targetZoom = 1.02;
+    this.camX = 0.5;
+    this.targetCamX = 0.5;
+    this.camY = 0.54;
+    this.targetCamY = 0.54;
+    this.camTilt = 0;
+    this.targetTilt = 0;
     this.activeAllyIndex = -1;
     this.afterimages = [];
     this.fxSlashes = [];
@@ -180,6 +203,7 @@ export class InkBattleSystem {
   }
 
   endBattle() {
+    this.audio.stopSummonEpic?.();
     this.cutscene.skip();
     for (const a of this.allies) {
       a.ref.hp = Math.max(1, Math.round(a.hp));
@@ -191,6 +215,17 @@ export class InkBattleSystem {
     if (typeof this.onBattleEnd === 'function') {
       this.onBattleEnd(this._lastOutcome || { won: true });
     }
+  }
+
+  _setCamera(zoom = 1.02, fx = 0.5, fy = 0.54, tilt = 0) {
+    this.targetZoom = zoom;
+    this.targetCamX = Math.max(0.32, Math.min(0.68, fx));
+    this.targetCamY = Math.max(0.42, Math.min(0.64, fy));
+    this.targetTilt = tilt;
+  }
+
+  _resetCamera() {
+    this._setCamera(1.02, 0.5, 0.54, 0);
   }
 
   _setBanner(text) {
@@ -219,6 +254,19 @@ export class InkBattleSystem {
 
     if (this.cutscene.isActive()) {
       this.cutscene.update(dt);
+      return;
+    }
+
+    // FF7 動態鏡頭平滑跟隨（待命微幅呼吸運鏡＋出手拉近特寫）
+    const idleSwayX = this.phase === 'atb' ? Math.sin(this.time * 0.65) * 0.015 : 0;
+    const camLerp = Math.min(1, dt * 6.5);
+    this.camZoom += (this.targetZoom - this.camZoom) * camLerp;
+    this.camX += (this.targetCamX + idleSwayX - this.camX) * camLerp;
+    this.camY += (this.targetCamY - this.camY) * camLerp;
+    this.camTilt += (this.targetTilt - this.camTilt) * camLerp;
+
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
       return;
     }
 
@@ -348,6 +396,8 @@ export class InkBattleSystem {
         ? `${ally.name} 極限劍意已滿！點擊「極限技」施展奧義「${limitMeta.name}」！`
         : `輪到 ${ally.name} 出手，可攻擊、奇術或「召喚」上古靈獸！`
     );
+    // FF7 動態運鏡：鏡頭平滑拉近聚焦於輪到出手的我方劍修
+    this._setCamera(1.13, 0.58 + idx * 0.025, 0.54 + idx * 0.02, -0.012);
     this._renderPartyBar();
   }
 
@@ -370,6 +420,7 @@ export class InkBattleSystem {
       this.audio.playJadeChime(7);
       this.phase = 'atb';
       this.activeAllyIndex = -1;
+      this._resetCamera();
       this._renderPartyBar();
       return;
     }
@@ -429,7 +480,7 @@ export class InkBattleSystem {
   _showSummonSubpanel(ally) {
     const hasPhoenixGuardian = (this.state.guardians || []).some((g) => g.name.includes('青鸞'));
     this.els.cmdRing.hidden = true;
-    this.els.subPanel.innerHTML = `<div style="font-size:11.5px;color:#5A3F29;font-weight:700;">選擇上古水墨召喚獸（全螢幕奧義動畫）</div>`;
+    this.els.subPanel.innerHTML = `<div style="font-size:11.5px;color:#5A3F29;font-weight:700;">選擇上古 3D 水墨召喚獸（5 幕電影過場）</div>`;
 
     for (const s of Object.values(SUMMON_CATALOG)) {
       const canAfford = ally.mp >= s.mp;
@@ -465,15 +516,15 @@ export class InkBattleSystem {
   }
 
   /**
-   * FF7 風格全螢幕召喚獸過場演出：
-   * 收起戰鬥介面 → 顯示「略過過場」 → 播放 3.35 秒全螢幕水墨運鏡動畫 → 返回戰場降下多段全體毀滅打擊
+   * FF7 風格 5 幕電影級全螢幕召喚獸過場演出：
+   * 裂空破界 → 遠景降臨 → 貼臉極限聚能 → 0.22 秒死寂頓幀 → 滅世爆發（含 Three.js 真 3D 運鏡＋重低音戰鼓）
    */
   async _executeSummon(ally, summonId) {
     this.phase = 'anim';
     const meta = SUMMON_CATALOG[summonId] || SUMMON_CATALOG.phoenix;
     ally.mp = Math.max(0, ally.mp - meta.mp);
     ally.atb = 0;
-    ally.limit = Math.min(100, ally.limit + 15);
+    ally.limit = Math.min(100, ally.limit + 18);
     ally.actionPose = 'cast';
 
     this.els.cmdPanel.hidden = true;
@@ -482,63 +533,68 @@ export class InkBattleSystem {
     this.els.partyBar.hidden = true;
     if (this.els.btnSkipCutscene) this.els.btnSkipCutscene.hidden = false;
 
-    this.audio.playSummonFanfare();
+    this.audio.playSummonEpic(meta.id);
     await this.cutscene.playSummon(meta.id, ally.name);
 
-    // 過場結束，恢復戰場介面並降下震撼全體連擊傷害
+    // 過場結束，鏡頭鎖定敵陣並降下 6～7 段 FF7 級毀滅連擊！
     if (this.els.btnSkipCutscene) this.els.btnSkipCutscene.hidden = true;
     this.els.bannerMsg.hidden = false;
     this.els.partyBar.hidden = false;
     this._renderPartyBar();
     this._setBanner(`${meta.chant}`);
+    this._setCamera(1.2, 0.36, 0.56, 0.02);
 
     const aliveEnemies = this.enemies.filter((e) => e.alive);
     const hasPhoenixGuardian = meta.id === 'phoenix' && (this.state.guardians || []).some((g) => g.name.includes('青鸞'));
     const bonusMult = hasPhoenixGuardian ? 1.2 : 1.0;
 
     if (meta.id === 'sword') {
-      this.fxFrostArray = { x: this.lastW * 0.24, y: this.lastH * 0.63, elapsed: 0, duration: 1.2 };
-      for (let i = 0; i < 12; i++) {
+      this.fxFrostArray = { x: this.lastW * 0.24, y: this.lastH * 0.63, elapsed: 0, duration: 1.4 };
+      for (let i = 0; i < 16; i++) {
         const target = aliveEnemies[i % Math.max(1, aliveEnemies.length)];
         if (!target) break;
         const ePos = this._getEnemyPos(target.slotIdx);
-        const jx = (Math.random() - 0.5) * 76;
-        const jy = (Math.random() - 0.5) * 32;
+        const jx = (Math.random() - 0.5) * 86;
+        const jy = (Math.random() - 0.5) * 36;
         this.fxSwords.push({
-          sx: ePos.x + jx + 125,
-          sy: -45 - Math.random() * 65,
+          sx: ePos.x + jx + 130,
+          sy: -45 - Math.random() * 75,
           tx: ePos.x + jx,
           ty: ePos.y + jy,
-          delay: i * 0.045,
+          delay: i * 0.038,
           progress: 0,
           impacted: false
         });
       }
     }
 
-    const hits = meta.hits || 3;
+    const hits = meta.hits || 6;
     for (let h = 0; h < hits; h++) {
       this.audio.playSlash();
-      this.triggerShake(11 + h * 2, 0.26);
+      this.triggerShake(13 + h * 1.5, 0.22);
+      if (h === hits - 1) {
+        this.hitStopTimer = 0.07;
+        this._setCamera(1.28, 0.34, 0.56, -0.015);
+      }
       for (const e of aliveEnemies) {
         if (!e.alive) continue;
         const ePos = this._getEnemyPos(e.slotIdx);
         e.actionPose = 'hurt';
         const perHit = Math.round((ally.atk * meta.power * bonusMult * (0.94 + Math.random() * 0.16)) / hits);
         this._spawnBrushSlash(
-          ePos.x + (Math.random() - 0.5) * 24,
-          ePos.y - 46 + (Math.random() - 0.5) * 18,
+          ePos.x + (Math.random() - 0.5) * 32,
+          ePos.y - 46 + (Math.random() - 0.5) * 24,
           meta.accentColor,
           meta.goldColor,
-          1.45,
-          -0.85 + h * 0.55
+          1.45 + (h === hits - 1 ? 0.35 : 0),
+          -0.95 + h * 0.42
         );
         this._spawnImpactBurst(ePos.x, ePos.y - 46, h % 2 === 0 ? meta.goldColor : meta.accentColor, 14);
-        this.fxRings.push({ x: ePos.x, y: ePos.y - 12, maxR: 96, color: meta.goldColor, life: 0.48, maxLife: 0.48 });
+        this.fxRings.push({ x: ePos.x, y: ePos.y - 12, maxR: 108, color: meta.goldColor, life: 0.48, maxLife: 0.48 });
         this._damageEnemy(e, perHit, h === hits - 1 ? '#B83B2E' : '#1F2428');
-        this._tweenUnit(e, -22, -4, 75).then(() => this._tweenUnit(e, 0, 0, 120));
+        this._tweenUnit(e, -24, -5, 65).then(() => this._tweenUnit(e, 0, 0, 110));
       }
-      await this._wait(190);
+      await this._wait(135);
     }
 
     for (const e of aliveEnemies) e.actionPose = 'idle';
@@ -689,26 +745,30 @@ export class InkBattleSystem {
     const dashDX = (ePos.x + 84) - aPos.x;
     const dashDY = ePos.y - aPos.y;
 
-    // 1. 蓄力後收
+    // 1. 蓄力後收（運鏡微拉蓄勢）
     ally.actionPose = 'windup';
+    this._setCamera(1.18, 0.56, 0.54, -0.015);
     await this._tweenUnit(ally, 18, 0, 110);
 
-    // 2. 帶水墨殘影突進至敵前
+    // 2. 帶水墨殘影突進至敵前（鏡頭高速跟隨切向敵陣）
     ally.actionPose = 'dash';
+    this._setCamera(1.24, 0.37, 0.56, 0.018);
     await this._tweenUnit(ally, dashDX, dashDY, 210, true);
 
-    // 3. 斬擊瞬間＋頓幀＋敵妖擊退
+    // 3. 斬擊瞬間＋65ms FF7 頓幀特寫＋敵妖擊退
     ally.actionPose = 'slash';
     this.audio.playSlash();
+    this._setCamera(1.32, 0.34, 0.55, 0.024);
+    this.hitStopTimer = 0.065;
     const dmg = Math.max(10, Math.round(ally.atk * (0.94 + Math.random() * 0.2)));
-    this._spawnBrushSlash(ePos.x, ePos.y - 46, '#1F2428', '#3B6E68', 1.15, -0.55);
-    this._spawnImpactBurst(ePos.x, ePos.y - 46, '#1F2428', 12);
-    this.fxRings.push({ x: ePos.x, y: ePos.y - 12, maxR: 58, color: '#3B6E68', life: 0.34, maxLife: 0.34 });
-    this.triggerShake(6, 0.2);
+    this._spawnBrushSlash(ePos.x, ePos.y - 46, '#1F2428', '#3B6E68', 1.22, -0.55);
+    this._spawnImpactBurst(ePos.x, ePos.y - 46, '#1F2428', 14);
+    this.fxRings.push({ x: ePos.x, y: ePos.y - 12, maxR: 66, color: '#3B6E68', life: 0.34, maxLife: 0.34 });
+    this.triggerShake(8, 0.22);
 
     enemy.actionPose = 'hurt';
     this._damageEnemy(enemy, dmg, '#1F2428');
-    await this._tweenUnit(enemy, -24, -6, 85);
+    await this._tweenUnit(enemy, -26, -6, 85);
     await this._wait(75);
     await this._tweenUnit(enemy, 0, 0, 130);
     enemy.actionPose = 'idle';
@@ -975,9 +1035,11 @@ export class InkBattleSystem {
 
     this._setBanner(`${enemy.name} 妖氣翻湧，疾撲向 ${target.name}！`);
     enemy.actionPose = 'windup';
+    this._setCamera(1.18, 0.34, 0.56, 0.014);
     await this._tweenUnit(enemy, -20, 0, 120);
 
     enemy.actionPose = 'lunge';
+    this._setCamera(1.24, 0.64, 0.55, -0.018);
     await this._tweenUnit(enemy, lungeDX, lungeDY, 200);
 
     const raw = enemy.atk * (0.9 + Math.random() * 0.24) - target.def * 0.4;
@@ -988,7 +1050,8 @@ export class InkBattleSystem {
     target.actionPose = target.defending ? 'defend' : 'hurt';
 
     this.audio.playHit();
-    this.triggerShake(6, 0.22);
+    this.hitStopTimer = 0.05;
+    this.triggerShake(7, 0.22);
     this._spawnBrushSlash(tPos.x, tPos.y - 40, '#B83B2E', '#1F2428', 1.05, 0.5);
     this._spawnImpactBurst(tPos.x, tPos.y - 38, target.defending ? '#3B6E68' : '#B83B2E', 10);
     this._spawnFloatingTextForAlly(target, target.defending ? `格擋 -${dmg}` : `-${dmg}`, '#B83B2E');
@@ -1015,6 +1078,7 @@ export class InkBattleSystem {
 
   _finishActionTurn() {
     this.activeAllyIndex = -1;
+    this._resetCamera();
     this._renderPartyBar();
 
     const anyEnemyAlive = this.enemies.some((e) => e.alive);
@@ -1244,34 +1308,39 @@ export class InkBattleSystem {
     if (!this.active) return;
 
     ctx.save();
-    if (this.shakeTime > 0) {
-      const dx = (Math.random() - 0.5) * this.shakeMag * 2;
-      const dy = (Math.random() - 0.5) * this.shakeMag * 2;
-      ctx.translate(dx, dy);
-    }
 
-    // 1. 手繪幽篁竹林水墨底圖
+    // FF7 風格動態戰鬥運鏡（平滑拉近特寫、微幅傾斜、震動）
+    let shakeX = 0;
+    let shakeY = 0;
+    if (this.shakeTime > 0) {
+      shakeX = (Math.random() - 0.5) * this.shakeMag * 2;
+      shakeY = (Math.random() - 0.5) * this.shakeMag * 2;
+    }
+    ctx.translate(w * 0.5 + shakeX, h * 0.5 + shakeY);
+    if (Math.abs(this.camTilt) > 0.0005) ctx.rotate(this.camTilt);
+    ctx.scale(this.camZoom, this.camZoom);
+    ctx.translate(-w * this.camX, -h * this.camY);
+
+    // 1. 手繪幽篁竹林水墨底圖（擴大 1.34 倍邊界以確保動態運鏡＋震動絕不露黑邊）
     if (this.bgImage) {
       const imgAspect = this.bgImage.naturalWidth / Math.max(1, this.bgImage.naturalHeight);
       const viewAspect = w / Math.max(1, h);
-      let dw = w;
-      let dh = h;
-      let dx = 0;
-      let dy = 0;
+      let dw = w * 1.34;
+      let dh = h * 1.34;
       if (viewAspect > imgAspect) {
-        dh = w / imgAspect;
-        dy = (h - dh) * 0.5;
+        dh = dw / imgAspect;
       } else {
-        dw = h * imgAspect;
-        dx = (w - dw) * 0.5;
+        dw = dh * imgAspect;
       }
+      const dx = (w - dw) * 0.5;
+      const dy = (h - dh) * 0.5;
       ctx.drawImage(this.bgImage, dx, dy, dw, dh);
     } else {
-      const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+      const bgGrad = ctx.createLinearGradient(0, -h * 0.3, 0, h * 1.3);
       bgGrad.addColorStop(0, '#E9DFC7');
       bgGrad.addColorStop(1, '#D9CEB4');
       ctx.fillStyle = bgGrad;
-      ctx.fillRect(0, 0, w, h);
+      ctx.fillRect(-w * 0.4, -h * 0.4, w * 1.8, h * 1.8);
     }
 
     // 施法戲劇性聚光微暗幕
