@@ -10,12 +10,12 @@ import {
   drawChibiSprite,
   drawDemonSprite,
   getPortraitDataUrl
-} from './entities.js';
+} from './entities.js?v=20261230a';
 import {
   SUMMON_CATALOG,
   LIMIT_BREAKS,
   SummonCutsceneEngine
-} from './summon.js';
+} from './summon.js?v=20261230a';
 
 export class InkBattleSystem {
   constructor({ state, audio, hudEls, onBattleEnd }) {
@@ -339,6 +339,7 @@ export class InkBattleSystem {
     this.els.cmdActorName.textContent = limitReady
       ? `${ally.name} 劍意圓滿！（極限：${limitMeta.name}）`
       : `${ally.name} 行動（奇術：${style.skill.name} ${style.skill.mp}靈）`;
+    this.els.cmdRing.hidden = false;
     this.els.subPanel.hidden = true;
     this.els.subPanel.innerHTML = '';
     this.els.cmdPanel.hidden = false;
@@ -427,6 +428,7 @@ export class InkBattleSystem {
 
   _showSummonSubpanel(ally) {
     const hasPhoenixGuardian = (this.state.guardians || []).some((g) => g.name.includes('青鸞'));
+    this.els.cmdRing.hidden = true;
     this.els.subPanel.innerHTML = `<div style="font-size:11.5px;color:#5A3F29;font-weight:700;">選擇上古水墨召喚獸（全螢幕奧義動畫）</div>`;
 
     for (const s of Object.values(SUMMON_CATALOG)) {
@@ -444,6 +446,7 @@ export class InkBattleSystem {
           return;
         }
         this.els.subPanel.hidden = true;
+        this.els.cmdRing.hidden = false;
         this._executeSummon(ally, s.id);
       });
       this.els.subPanel.appendChild(btn);
@@ -452,9 +455,10 @@ export class InkBattleSystem {
     const cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.className = 'sub-cancel-btn';
-    cancel.textContent = '返回';
+    cancel.textContent = '返回指令';
     cancel.addEventListener('click', () => {
       this.els.subPanel.hidden = true;
+      this.els.cmdRing.hidden = false;
     });
     this.els.subPanel.appendChild(cancel);
     this.els.subPanel.hidden = false;
@@ -604,6 +608,7 @@ export class InkBattleSystem {
   }
 
   _showTargetSubpanel(title, enemies, onPick, showCaptureRate = false) {
+    this.els.cmdRing.hidden = true;
     this.els.subPanel.innerHTML = `<div style="font-size:11.5px;color:#5A3F29;font-weight:700;">${title}</div>`;
     for (const e of enemies) {
       const hpPct = Math.round((e.hp / e.maxHp) * 100);
@@ -615,6 +620,7 @@ export class InkBattleSystem {
       btn.addEventListener('click', () => {
         this.audio.playJadeChime(8);
         this.els.subPanel.hidden = true;
+        this.els.cmdRing.hidden = false;
         onPick(e);
       });
       this.els.subPanel.appendChild(btn);
@@ -622,15 +628,17 @@ export class InkBattleSystem {
     const cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.className = 'sub-cancel-btn';
-    cancel.textContent = '返回';
+    cancel.textContent = '返回指令';
     cancel.addEventListener('click', () => {
       this.els.subPanel.hidden = true;
+      this.els.cmdRing.hidden = false;
     });
     this.els.subPanel.appendChild(cancel);
     this.els.subPanel.hidden = false;
   }
 
   _showItemSubpanel(ally) {
+    this.els.cmdRing.hidden = true;
     this.els.subPanel.innerHTML = `<div style="font-size:11.5px;color:#5A3F29;font-weight:700;">選擇行囊丹藥</div>`;
     let any = false;
     for (const [id, count] of Object.entries(this.state.inventory)) {
@@ -643,6 +651,7 @@ export class InkBattleSystem {
       btn.innerHTML = `<span>${meta.name} ×${count}</span><span style="font-size:11px;opacity:0.85;">${meta.desc}</span>`;
       btn.addEventListener('click', () => {
         this.els.subPanel.hidden = true;
+        this.els.cmdRing.hidden = false;
         this._executeItem(ally, id);
       });
       this.els.subPanel.appendChild(btn);
@@ -657,9 +666,10 @@ export class InkBattleSystem {
     const cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.className = 'sub-cancel-btn';
-    cancel.textContent = '返回';
+    cancel.textContent = '返回指令';
     cancel.addEventListener('click', () => {
       this.els.subPanel.hidden = true;
+      this.els.cmdRing.hidden = false;
     });
     this.els.subPanel.appendChild(cancel);
     this.els.subPanel.hidden = false;
@@ -720,29 +730,33 @@ export class InkBattleSystem {
   async _executeSkill(ally, targetEnemy) {
     this.phase = 'anim';
     this.els.cmdPanel.hidden = true;
+    this.els.subPanel.hidden = true;
     const style = CHAR_STYLES[ally.id];
     const skill = style.skill;
     ally.mp = Math.max(0, ally.mp - skill.mp);
     ally.limit = Math.min(100, ally.limit + 18);
     ally.atb = 0;
+    ally.actionPose = 'cast';
     this._renderPartyBar();
 
-    this.dimAlpha = 0.28;
-    ally.actionPose = 'cast';
-    const aPos = this._getAllyPos(ally.slotIdx);
-    this.fxRings.push({ x: aPos.x, y: aPos.y - 10, maxR: 72, color: style.accent, life: 0.55, maxLife: 0.55 });
-
-    // 書法大字橫幅
-    this.els.skillName.textContent = skill.name;
-    this.els.skillSub.textContent = `${ally.name}・水墨奇術`;
-    this.els.skillBanner.hidden = false;
-    this._setBanner(`${ally.name} 運起靈力，施展「${skill.name}」！`);
+    // 1. 全螢幕 FF7 召喚獸級「奇術奧義」過場演出（支援略過）
+    this.els.bannerMsg.hidden = true;
+    this.els.partyBar.hidden = true;
+    if (this.els.btnSkipCutscene) this.els.btnSkipCutscene.hidden = false;
 
     if (skill.type === 'heal_all') this.audio.playHeal();
     else this.audio.playSkill();
 
-    await this._wait(520);
-    this.els.skillBanner.hidden = true;
+    await this.cutscene.playSkillCutscene(ally.id, skill.name, ally.name);
+
+    // 2. 過場結束返回戰場並施放場上爆發特效與結算
+    if (this.els.btnSkipCutscene) this.els.btnSkipCutscene.hidden = true;
+    this.els.bannerMsg.hidden = false;
+    this.els.partyBar.hidden = false;
+    this.dimAlpha = 0.28;
+    const aPos = this._getAllyPos(ally.slotIdx);
+    this.fxRings.push({ x: aPos.x, y: aPos.y - 10, maxR: 72, color: style.accent, life: 0.55, maxLife: 0.55 });
+    this._setBanner(`${ally.name} 施展「${skill.name}」！`);
 
     if (skill.type === 'heal_all') {
       // 林小桃：青蓮靈療（水墨青蓮綻放＋靈氣花瓣螺旋升騰）

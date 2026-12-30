@@ -2,16 +2,16 @@
  * main.js — 《青嵐劍影》橫屏掌機 2D 水墨仙俠 RPG 主控循環、輸入控制、互動劇情與水墨轉場
  */
 
-import { InkAudio } from './audio.js';
+import { InkAudio } from './audio.js?v=20261230a';
 import {
   createInitialGameState,
   PartyTrailFollower,
   loadCharacterSprites,
   getLoadedSpriteSummary
-} from './entities.js';
-import { QinglanVillageMap } from './map.js';
-import { InkBattleSystem } from './battle.js';
-import { InkUI } from './ui.js';
+} from './entities.js?v=20261230a';
+import { QinglanVillageMap } from './map.js?v=20261230a';
+import { InkBattleSystem } from './battle.js?v=20261230a';
+import { InkUI } from './ui.js?v=20261230a';
 
 class QinglanRPGApp {
   constructor() {

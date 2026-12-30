@@ -707,7 +707,7 @@ body {
 .battle-command-panel {
   position: absolute;
   left: 50%;
-  bottom: 102px;
+  bottom: 98px;
   transform: translateX(-50%);
   z-index: 28;
   pointer-events: auto;
@@ -716,11 +716,14 @@ body {
   background: rgba(244, 236, 216, 0.96);
   border: 2px solid var(--wood-base);
   box-shadow: 0 8px 22px rgba(31, 36, 40, 0.34);
-  min-width: 248px;
-  max-width: min(90vw, 336px);
+  min-width: 252px;
+  max-width: min(90vw, 344px);
+  max-height: calc(100% - 112px);
+  overflow-y: auto;
 }
 
-.battle-command-panel[hidden] {
+.battle-command-panel[hidden],
+.cmd-ring[hidden] {
   display: none;
 }
 
