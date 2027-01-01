@@ -4,7 +4,7 @@
  * 3D 巨型軒轅古劍破空墜擊、3D 焚天光柱與多層立體衝擊環，全程維持宣紙／青綠／古金／硃砂水墨古風
  */
 
-import * as THREE from './lib/three.module.min.js?v=3.0';
+import * as THREE from './lib/three.module.min.js?v=4.0';
 
 function createBaguaTexture(primaryHex = '#D4A84E', ringHex = '#F4ECD8') {
   const size = 512;

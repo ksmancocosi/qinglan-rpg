@@ -3,7 +3,7 @@
  * 優先載入 ./assets/maps/qinglan_bg.webp（退回 .png / .jpg），並依實際圖片寬高動態調整地圖與攝影機邊界
  */
 
-import { drawChibiSprite } from './entities.js?v=3.0';
+import { drawChibiSprite } from './entities.js?v=4.0';
 
 const MAP_CANDIDATES = [
   './assets/maps/qinglan_bg.webp',
@@ -11,7 +11,7 @@ const MAP_CANDIDATES = [
   './assets/maps/qinglan_bg.jpg'
 ];
 
-const GRID_SIZE = 24;
+const GRID_SIZE = 20;
 
 export class QinglanVillageMap {
   constructor() {
@@ -19,20 +19,22 @@ export class QinglanVillageMap {
     this.width = 1600;
     this.height = 900;
     this.bgImage = null;
+    this.bridgeRailImage = null;
     this.bgSource = '';
     this.debugMode = false;
     this.debugPin = null; // { x, y } 除錯模式最後點擊的地圖座標
 
-    // 貼合 1600x900 手繪底圖建築底座與深水區的精準碰撞盒（移除了易卡腳的樹幹方塊與多餘屋簷空氣牆）
+    // 貼合 1600x900 手繪底圖建築底座與深水區的精準碰撞盒
+    // 溪流在木橋段（x=830..1130）改由精準拋物線橋面函式嚴格把關，徹底杜絕人走在橋下水裡的穿幫！
     this.colliders = [
       { id: 'mountain_top', x: 0, y: 0, w: 1600, h: 255 },
       { id: 'chief_house_base', x: 0, y: 255, w: 335, h: 275 },
       { id: 'inn_base', x: 465, y: 315, w: 215, h: 175 },
       { id: 'herb_shop_base', x: 428, y: 652, w: 210, h: 112 },
-      { id: 'stream_upper', x: 845, y: 255, w: 155, h: 265 },
+      { id: 'stream_upper', x: 842, y: 255, w: 158, h: 265 },
       { id: 'pavilion_cove', x: 990, y: 465, w: 165, h: 55 },
       { id: 'pavilion_core', x: 1068, y: 265, w: 112, h: 115 },
-      { id: 'stream_lower', x: 840, y: 632, w: 285, h: 268 },
+      { id: 'stream_lower', x: 836, y: 598, w: 292, h: 302 },
       { id: 'bamboo_bottom', x: 1335, y: 660, w: 265, h: 240 },
       { id: 'rocks_bottom_left', x: 0, y: 805, w: 380, h: 95 }
     ];
@@ -40,11 +42,20 @@ export class QinglanVillageMap {
     // 溪水反光區（僅繪製細微水波光澤，不覆蓋底圖）
     this.waterZones = [
       { x: 855, y: 325, w: 140, h: 185 },
-      { x: 855, y: 645, w: 255, h: 220 }
+      { x: 855, y: 618, w: 255, h: 245 }
     ];
 
-    // 木橋可通行導覽區（除錯模式以青綠標記）
-    this.bridgeZone = { x: 825, y: 520, w: 325, h: 112 };
+    // 拱形木橋精準幾何參數（依 qinglan_bg.webp 實測像素標定）
+    this.bridgeSpec = {
+      xMin: 830,
+      xMax: 1130,
+      cx: 980,
+      hw: 150,
+      endMinY: 562,
+      endMaxY: 588,
+      archRise: 34
+    };
+    this.bridgeZone = { x: 830, y: 528, w: 300, h: 62 };
 
     // 聽風涼亭互動點（涼亭正前方青石階梯空地）
     this.pavilion = {
@@ -112,9 +123,41 @@ export class QinglanVillageMap {
   }
 
   /**
-   * 依序嘗試載入 qinglan_bg.webp -> .png -> .jpg，並依真實尺寸重算地圖與尋路網格
+   * 取得拱形木橋在指定 x 座標的真實木板橋面可通行 Y 範圍與拱高係數
+   */
+  getBridgeDeckBounds(x) {
+    const b = this.bridgeSpec;
+    if (x < b.xMin || x > b.xMax) return null;
+    const u = (x - b.cx) / b.hw;
+    const archFactor = Math.max(0, 1 - u * u);
+    const lift = b.archRise * archFactor;
+    const minY = b.endMinY - lift;
+    const maxY = b.endMaxY - lift;
+    return {
+      minY,
+      maxY,
+      centerY: (minY + maxY) * 0.5,
+      archFactor
+    };
+  }
+
+  getBridgeElevation(x, y) {
+    const deck = this.getBridgeDeckBounds(x);
+    if (!deck) return 0;
+    if (y >= deck.minY - 14 && y <= deck.maxY + 14) {
+      return deck.archFactor;
+    }
+    return 0;
+  }
+
+  /**
+   * 依序嘗試載入 qinglan_bg.webp -> .png -> .jpg，並載入前景木橋欄杆去背層
    */
   async loadBackgroundImage() {
+    this._tryLoadImage('./assets/maps/qinglan_bridge_rail.webp?v=4.0').then((rail) => {
+      if (rail && rail.naturalWidth > 0) this.bridgeRailImage = rail;
+    });
+
     for (const url of MAP_CANDIDATES) {
       const img = await this._tryLoadImage(url);
       if (img) {
@@ -175,13 +218,20 @@ export class QinglanVillageMap {
       for (let gx = 0; gx < this.gridCols; gx++) {
         const wx = gx * GRID_SIZE + GRID_SIZE * 0.5;
         const wy = gy * GRID_SIZE + GRID_SIZE * 0.5;
-        this.navGrid[gy * this.gridCols + gx] = this.isWalkable(wx, wy, 9) ? 0 : 1;
+        this.navGrid[gy * this.gridCols + gx] = this.isWalkable(wx, wy, 7) ? 0 : 1;
       }
     }
   }
 
   isWalkable(x, y, radius = 8) {
     if (x < 28 || x > this.width - 28 || y < 258 || y > this.height - 28) return false;
+
+    // 拱形木橋跨河段：嚴格限定只允許走在拱形木板橋面上，徹底禁止走到橋下溪水或欄杆外！
+    const deck = this.getBridgeDeckBounds(x);
+    if (deck && y >= 485 && y <= 650) {
+      return y >= deck.minY && y <= deck.maxY;
+    }
+
     for (const r of this.colliders) {
       if (
         x + radius > r.x &&
@@ -486,6 +536,11 @@ export class QinglanVillageMap {
     actors.sort((a, b) => a.sortY - b.sortY);
     for (const a of actors) a.draw();
 
+    // 5.5 拱形木橋前側欄杆前景遮擋層（人物過橋時自然遮住腳踝）
+    if (this.bridgeRailImage) {
+      ctx.drawImage(this.bridgeRailImage, 824, 525, 312, 103);
+    }
+
     // 6. 氛圍層 B：動態飄移的半透明薄霧
     this._drawDriftingMist(ctx);
 
@@ -502,6 +557,129 @@ export class QinglanVillageMap {
       this._drawDebugOverlay(ctx);
     }
 
+    ctx.restore();
+  }
+
+  /**
+   * 2.5D 模式專屬 2D 覆蓋層：將 NPC 名牌、互動水墨氣泡、點地漣漪、竹林路標與除錯線框精準投影於 3D 畫面之上
+   */
+  renderOverlay25D(ctx, stage25d, time, flags, activeInteractable) {
+    ctx.save();
+
+    // 1. 點地自動尋路水墨漣漪
+    if (this.clickMarker) {
+      const p = 1 - this.clickMarker.life / this.clickMarker.maxLife;
+      const elev = this.getBridgeElevation(this.clickMarker.x, this.clickMarker.y) * 7.2;
+      const pt = stage25d.projectVillagePoint(this.clickMarker.x, this.clickMarker.y, elev + 1);
+      ctx.save();
+      ctx.strokeStyle = `rgba(59, 110, 104, ${(1 - p) * 0.9})`;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.ellipse(pt.sx, pt.sy, 8 + p * 24, (8 + p * 24) * 0.52, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2. 隱藏調查點微紅光點
+    for (const spot of this.hiddenSpots) {
+      if (flags[spot.flag]) continue;
+      const pt = stage25d.projectVillagePoint(spot.x, spot.y, 12);
+      const pulse = 0.3 + Math.sin(time * 3.6 + spot.x) * 0.25;
+      ctx.fillStyle = `rgba(184, 59, 46, ${pulse.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(pt.sx, pt.sy, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 3. 幽篁竹林・戰鬥路標
+    const pPt = stage25d.projectVillagePoint(this.battlePortal.x, this.battlePortal.y + 32, 4);
+    ctx.save();
+    ctx.fillStyle = 'rgba(236, 223, 192, 0.92)';
+    ctx.strokeStyle = '#5A3F29';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(pPt.sx - 48, pPt.sy - 11, 96, 22, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#9E2F23';
+    ctx.font = '700 11.5px "Noto Serif TC", serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('幽篁竹林・戰鬥', pPt.sx, pPt.sy);
+    ctx.restore();
+
+    // 4. 村內 NPC 名牌
+    for (const npc of this.npcs) {
+      const pt = stage25d.projectVillagePoint(npc.x, npc.y + 12, 2);
+      this._drawNameTag(ctx, npc.name, pt.sx, pt.sy);
+    }
+
+    // 5. 附近可互動水墨浮動氣泡
+    if (activeInteractable) {
+      const pt = stage25d.projectVillagePoint(activeInteractable.x, activeInteractable.y, 68);
+      this._drawInteractBubble(ctx, pt.sx, pt.sy, activeInteractable.label, time);
+    }
+
+    // 6. 除錯模式：投影拱形木橋可通行帶與碰撞障礙區
+    if (this.debugMode) {
+      this._drawDebugOverlay25D(ctx, stage25d);
+    }
+
+    ctx.restore();
+  }
+
+  _drawDebugOverlay25D(ctx, stage25d) {
+    ctx.save();
+    for (const r of this.colliders) {
+      const p1 = stage25d.projectVillagePoint(r.x, r.y, 1);
+      const p2 = stage25d.projectVillagePoint(r.x + r.w, r.y, 1);
+      const p3 = stage25d.projectVillagePoint(r.x + r.w, r.y + r.h, 1);
+      const p4 = stage25d.projectVillagePoint(r.x, r.y + r.h, 1);
+      ctx.fillStyle = 'rgba(184, 59, 46, 0.28)';
+      ctx.strokeStyle = '#B83B2E';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(p1.sx, p1.sy);
+      ctx.lineTo(p2.sx, p2.sy);
+      ctx.lineTo(p3.sx, p3.sy);
+      ctx.lineTo(p4.sx, p4.sy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // 拱形木橋精準可通行橋面（青綠拱帶）
+    const b = this.bridgeSpec;
+    ctx.fillStyle = 'rgba(30, 122, 86, 0.34)';
+    ctx.strokeStyle = '#1E7A56';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let x = b.xMin; x <= b.xMax; x += 15) {
+      const d = this.getBridgeDeckBounds(x);
+      const pt = stage25d.projectVillagePoint(x, d.minY, d.archFactor * 7.2);
+      if (x === b.xMin) ctx.moveTo(pt.sx, pt.sy);
+      else ctx.lineTo(pt.sx, pt.sy);
+    }
+    for (let x = b.xMax; x >= b.xMin; x -= 15) {
+      const d = this.getBridgeDeckBounds(x);
+      const pt = stage25d.projectVillagePoint(x, d.maxY, d.archFactor * 7.2);
+      ctx.lineTo(pt.sx, pt.sy);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    if (this.debugPin) {
+      const pt = stage25d.projectVillagePoint(this.debugPin.x, this.debugPin.y, 2);
+      ctx.strokeStyle = '#B83B2E';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(pt.sx - 10, pt.sy);
+      ctx.lineTo(pt.sx + 10, pt.sy);
+      ctx.moveTo(pt.sx, pt.sy - 10);
+      ctx.lineTo(pt.sx, pt.sy + 10);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -617,17 +795,29 @@ export class QinglanVillageMap {
       ctx.fillText(`${r.id} (${r.x},${r.y},${r.w}x${r.h})`, r.x + 4, r.y + 4);
     }
 
-    // 木橋可通行標示（青綠虛線）
-    const b = this.bridgeZone;
-    ctx.fillStyle = 'rgba(59, 110, 104, 0.22)';
+    // 拱形木橋可通行標示（青綠拱形虛線）
+    const b = this.bridgeSpec;
+    ctx.fillStyle = 'rgba(59, 110, 104, 0.28)';
     ctx.strokeStyle = '#1E7A56';
+    ctx.lineWidth = 2;
     ctx.setLineDash([6, 4]);
-    ctx.fillRect(b.x, b.y, b.w, b.h);
-    ctx.strokeRect(b.x, b.y, b.w, b.h);
+    ctx.beginPath();
+    for (let x = b.xMin; x <= b.xMax; x += 15) {
+      const d = this.getBridgeDeckBounds(x);
+      if (x === b.xMin) ctx.moveTo(x, d.minY);
+      else ctx.lineTo(x, d.minY);
+    }
+    for (let x = b.xMax; x >= b.xMin; x -= 15) {
+      const d = this.getBridgeDeckBounds(x);
+      ctx.lineTo(x, d.maxY);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
     ctx.setLineDash([]);
     ctx.fillStyle = '#124D36';
     ctx.font = '700 11px monospace';
-    ctx.fillText(`bridge_ok (${b.x},${b.y})`, b.x + 4, b.y + 4);
+    ctx.fillText('bridge_arch_deck', b.cx - 48, b.endMinY - b.archRise - 14);
 
     // 互動點座標標記
     const markers = [

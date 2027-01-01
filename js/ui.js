@@ -7,7 +7,7 @@ import {
   ITEM_CATALOG,
   drawChibiPortrait,
   getPortraitDataUrl
-} from './entities.js?v=3.0';
+} from './entities.js?v=4.0';
 
 const FUSION_GUARDIANS = [
   { name: '青鸞劍靈', bonus: '全隊攻擊 +4', desc: '由靈禽與水墨靈氣融煉而成的清雅護駕。' },

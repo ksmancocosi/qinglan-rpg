@@ -6,7 +6,7 @@
  *  3. 手機觸覺震動（navigator.vibrate）與可選 MP4/WebM 真影片無縫擴充接口
  */
 
-import { CHAR_STYLES, getPortraitDataUrl } from './entities.js?v=3.0';
+import { CHAR_STYLES, getPortraitDataUrl } from './entities.js?v=4.0';
 
 export const SUMMON_CATALOG = {
   phoenix: {

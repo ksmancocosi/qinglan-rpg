@@ -2,22 +2,25 @@
  * main.js — 《青嵐劍影》橫屏掌機 2D 水墨仙俠 RPG 主控循環、輸入控制、互動劇情與水墨轉場
  */
 
-import { InkAudio } from './audio.js?v=3.0';
+import { InkAudio } from './audio.js?v=4.0';
 import {
   createInitialGameState,
   PartyTrailFollower,
   loadCharacterSprites,
   getLoadedSpriteSummary
-} from './entities.js?v=3.0';
-import { QinglanVillageMap } from './map.js?v=3.0';
-import { InkBattleSystem } from './battle.js?v=3.0';
-import { ThreeSummonVFX } from './summon3d.js?v=3.0';
-import { InkUI } from './ui.js?v=3.0';
+} from './entities.js?v=4.0';
+import { QinglanVillageMap } from './map.js?v=4.0';
+import { InkBattleSystem } from './battle.js?v=4.0';
+import { InkStage25D } from './stage25d.js?v=4.0';
+import { ThreeSummonVFX } from './summon3d.js?v=4.0';
+import { InkUI } from './ui.js?v=4.0';
 
 class QinglanRPGApp {
   constructor() {
     this.canvas = document.getElementById('game-canvas');
     this.ctx = this.canvas.getContext('2d');
+    this.stage3dCanvas = document.getElementById('stage-3d-canvas');
+    this.stage25d = new InkStage25D(this.stage3dCanvas);
     this.summon3dCanvas = document.getElementById('summon-3d-canvas');
     this.vfx3d = new ThreeSummonVFX(this.summon3dCanvas);
     this.controlsLayer = document.getElementById('controls-layer');
@@ -87,6 +90,7 @@ class QinglanRPGApp {
     this.battle = new InkBattleSystem({
       state: this.state,
       audio: this.audio,
+      stage25d: this.stage25d,
       vfx3d: this.vfx3d,
       hudEls: {
         hud: document.getElementById('battle-hud'),
@@ -124,7 +128,7 @@ class QinglanRPGApp {
 
     // 開場溫馨提示
     setTimeout(() => {
-      this.ui.showToast('歡迎來到青嵐村！可用左下搖桿、方向鍵，或直接點擊地面尋路');
+      this.ui.showToast('2.5D 青嵐村登場！可用搖桿、方向鍵或點擊地面跨過木橋探險');
     }, 350);
 
     this._startLoop();
@@ -173,7 +177,7 @@ class QinglanRPGApp {
       : `<div class="dbg-ok" style="margin-top:4px;">✓ 全部 ${total} 位角色與妖怪精靈皆載入正常！</div>`;
 
     this.debugSpritePanel.innerHTML = `
-      <div class="dbg-title">【除錯監控・底圖與精靈路徑】</div>
+      <div class="dbg-title">【除錯監控・2.5D 底圖與精靈路徑】</div>
       ${mapLine}
       ${loadedHtml}
       ${errHtml}
@@ -189,6 +193,7 @@ class QinglanRPGApp {
     this.canvas.width = Math.floor(this.width * this.dpr);
     this.canvas.height = Math.floor(this.height * this.dpr);
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.stage25d?.resize(this.width, this.height);
     this.vfx3d?.resize(this.width, this.height);
   }
 
@@ -291,7 +296,7 @@ class QinglanRPGApp {
     this.joyZone.addEventListener('pointerup', resetJoy);
     this.joyZone.addEventListener('pointercancel', resetJoy);
 
-    // 點擊地圖地面自動尋路走過去（除錯模式同步印出地圖座標 x, y）
+    // 點擊地圖地面自動尋路走過去（2.5D 模式透過 Three.js Raycaster 精準對位）
     this.canvas.addEventListener('pointerdown', (e) => {
       this.audio.unlock();
       if (this.mode !== 'explore' || this.ui.dialogueActive || this.ui.isMenuOpen() || this.transition) return;
@@ -299,8 +304,15 @@ class QinglanRPGApp {
       const rect = this.canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
-      const wx = sx + this.camX;
-      const wy = sy + this.camY;
+
+      let wx = sx + this.camX;
+      let wy = sy + this.camY;
+      if (this.stage25d?.enabled) {
+        const hit = this.stage25d.raycastVillageScreen(sx, sy);
+        if (!hit) return;
+        wx = hit.x;
+        wy = hit.y;
+      }
 
       if (this.debugMode) {
         const rx = Math.round(wx);
@@ -536,6 +548,7 @@ class QinglanRPGApp {
 
     this._runInkTransition(() => {
       this.mode = 'battle';
+      this.stage25d?.setMode('battle');
       this.controlsLayer.classList.add('hidden');
       this.ui.setLocationName('幽篁竹林');
       this.battle.startBattle();
@@ -545,6 +558,7 @@ class QinglanRPGApp {
   _returnToVillageFromBattle(outcome) {
     this._runInkTransition(() => {
       this.mode = 'explore';
+      this.stage25d?.setMode('village');
       this.controlsLayer.classList.remove('hidden');
       this.ui.setLocationName('青嵐村');
       this.ui.syncTopHud();
@@ -552,6 +566,7 @@ class QinglanRPGApp {
       this.partyFollower.resetPosition(1360, 445);
       this.portalCooldown = 2.0;
       this._snapCamera();
+      this._needSnap25D = true;
       if (outcome?.won) {
         this.ui.showToast('平安凱旋青嵐村！可按 B 鍵開啟煉妖古壺查看收妖成果');
       }
@@ -571,9 +586,11 @@ class QinglanRPGApp {
 
   _startLoop() {
     let last = performance.now();
+    this._needSnap25D = true;
     const frame = (now) => {
       const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
       last = now;
+      this._lastDt = dt;
       this._update(dt);
       this._render();
       requestAnimationFrame(frame);
@@ -644,14 +661,23 @@ class QinglanRPGApp {
     let ny = y;
 
     if (stepX !== 0) {
-      if (this.map.isWalkable(nx + stepX, ny)) {
-        nx += stepX;
+      const targetX = nx + stepX;
+      // 跨過拱形木橋段時：自動沿拋物線橋面順暢爬坡與下坡，絕不卡欄杆也不走入橋下！
+      const nextDeck = this.map.getBridgeDeckBounds(targetX);
+      if (nextDeck && ny >= 505 && ny <= 618) {
+        const clampedY = Math.max(nextDeck.minY + 3, Math.min(nextDeck.maxY - 3, ny));
+        if (this.map.isWalkable(targetX, clampedY)) {
+          nx = targetX;
+          ny = clampedY;
+        }
+      } else if (this.map.isWalkable(targetX, ny)) {
+        nx = targetX;
       } else {
         // 遇角自動側滑繞過，避免被微小轉角卡住
         const slide = Math.abs(stepX) * 0.85;
-        if (this.map.isWalkable(nx + stepX, ny - 18) && this.map.isWalkable(nx, ny - slide)) {
+        if (this.map.isWalkable(targetX, ny - 18) && this.map.isWalkable(nx, ny - slide)) {
           ny -= slide;
-        } else if (this.map.isWalkable(nx + stepX, ny + 18) && this.map.isWalkable(nx, ny + slide)) {
+        } else if (this.map.isWalkable(targetX, ny + 18) && this.map.isWalkable(nx, ny + slide)) {
           ny += slide;
         }
       }
@@ -749,9 +775,14 @@ class QinglanRPGApp {
   _render() {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.width, this.height);
+    const dt = this._lastDt || 0.016;
 
     if (this.mode === 'battle') {
-      this.battle.render(ctx, this.width, this.height);
+      this.battle.render(ctx, this.width, this.height, dt);
+    } else if (this.stage25d?.enabled) {
+      this.stage25d.updateAndRenderVillage(dt, this.time, this.map, this.partyFollower.members, this._needSnap25D);
+      this._needSnap25D = false;
+      this.map.renderOverlay25D(ctx, this.stage25d, this.time, this.state.flags, this.activeInteractable);
     } else {
       this.map.render(
         ctx,
@@ -778,7 +809,7 @@ class QinglanRPGApp {
         ctx.font = '700 34px "Ma Shan Zheng", "Noto Serif TC", serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(this.mode === 'battle' ? '幽篁竹林・劍拔弩張' : '青嵐水墨・歸村', this.width * 0.5, this.height * 0.5);
+        ctx.fillText(this.mode === 'battle' ? '幽篁竹林・2.5D 劍拔弩張' : '青嵐水墨・歸村', this.width * 0.5, this.height * 0.5);
       }
       ctx.restore();
     }

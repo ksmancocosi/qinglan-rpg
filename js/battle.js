@@ -10,17 +10,18 @@ import {
   drawChibiSprite,
   drawDemonSprite,
   getPortraitDataUrl
-} from './entities.js?v=3.0';
+} from './entities.js?v=4.0';
 import {
   SUMMON_CATALOG,
   LIMIT_BREAKS,
   SummonCutsceneEngine
-} from './summon.js?v=3.0';
+} from './summon.js?v=4.0';
 
 export class InkBattleSystem {
-  constructor({ state, audio, vfx3d = null, hudEls, onBattleEnd }) {
+  constructor({ state, audio, stage25d = null, vfx3d = null, hudEls, onBattleEnd }) {
     this.state = state;
     this.audio = audio;
+    this.stage25d = stage25d;
     this.vfx3d = vfx3d;
     this.els = hudEls;
     this.onBattleEnd = onBattleEnd;
@@ -222,6 +223,18 @@ export class InkBattleSystem {
     this.targetCamX = Math.max(0.32, Math.min(0.68, fx));
     this.targetCamY = Math.max(0.42, Math.min(0.64, fy));
     this.targetTilt = tilt;
+
+    if (this.stage25d?.enabled) {
+      if (fx > 0.54) {
+        // FF7 過肩 3/4 運鏡：優雅右移斜看敵陣，同時讓三位劍修錯落清晰可見！
+        this.stage25d.setBattleCamera(4.6, 4.15, 11.4, -0.5, 1.35, 0.2);
+      } else if (fx < 0.44) {
+        // 敵陣重擊低仰角特寫運鏡
+        this.stage25d.setBattleCamera(-1.2, 3.1, 8.8, -4.0, 1.45, 0.2);
+      } else {
+        this.stage25d.setBattleCamera(0, 4.65, 13.0, 0, 1.35, 0.2);
+      }
+    }
   }
 
   _resetCamera() {
@@ -233,6 +246,11 @@ export class InkBattleSystem {
   }
 
   _getAllyPos(idx, w = this.lastW, h = this.lastH) {
+    if (this.stage25d?.enabled) {
+      const b = this.stage25d.getBattleAllyBase3D(idx);
+      const pt = this.stage25d.projectBattlePoint(b.x, 0, b.z);
+      return { x: pt.sx, y: pt.sy };
+    }
     return {
       x: w * (0.72 + idx * 0.06),
       y: h * (0.50 + idx * 0.125)
@@ -240,6 +258,11 @@ export class InkBattleSystem {
   }
 
   _getEnemyPos(idx, w = this.lastW, h = this.lastH) {
+    if (this.stage25d?.enabled) {
+      const b = this.stage25d.getBattleEnemyBase3D(idx);
+      const pt = this.stage25d.projectBattlePoint(b.x, 0, b.z);
+      return { x: pt.sx, y: pt.sy };
+    }
     return {
       x: w * (0.26 - idx * 0.075),
       y: h * (0.52 + idx * 0.21)
@@ -1154,6 +1177,7 @@ export class InkBattleSystem {
   triggerShake(mag, dur) {
     this.shakeMag = Math.max(this.shakeMag, mag);
     this.shakeTime = Math.max(this.shakeTime, dur);
+    this.stage25d?.triggerBattleShake(mag, dur);
   }
 
   _spawnBrushSlash(x, y, coreColor, edgeColor, scale = 1, angle = -0.6) {
@@ -1304,9 +1328,116 @@ export class InkBattleSystem {
   /**
    * 繪製左敵右我手繪水墨戰鬥舞台與三大術法特效
    */
-  render(ctx, w, h) {
+  render(ctx, w, h, dt = 0.016) {
     if (!this.active) return;
 
+    // 2.5D 模式：底層由 Three.js 渲染 3D 石板竹林空地＋弧形山水＋立體竹叢＋直立 3D 敵我＋FF7 環繞運鏡
+    if (this.stage25d?.enabled) {
+      if (!this.cutscene.isActive()) {
+        this.stage25d.updateAndRenderBattle(dt, this.time, this);
+
+        // 透明 2D 覆蓋層：繪製對齊 3D 妖怪頭頂的血條、術法斬痕、落劍、粒子、收妖壺與浮動傷害書法字
+        ctx.save();
+        if (this.dimAlpha > 0.01) {
+          ctx.fillStyle = `rgba(24, 28, 30, ${this.dimAlpha.toFixed(2)})`;
+          ctx.fillRect(0, 0, w, h);
+        }
+
+        for (const e of this.enemies) {
+          if (!e.alive) continue;
+          const b = this.stage25d.getBattleEnemyBase3D(e.slotIdx);
+          const pt = this.stage25d.projectBattlePoint(b.x + e.offsetX / 80, 3.65, b.z + e.offsetY / 60);
+          this._drawEnemyBar(ctx, e, pt.sx, pt.sy);
+        }
+
+        for (const r of this.fxRings) {
+          const p = 1 - r.life / r.maxLife;
+          ctx.save();
+          ctx.strokeStyle = r.color;
+          ctx.globalAlpha = (1 - p) * 0.8;
+          ctx.lineWidth = 3 * (1 - p) + 1;
+          ctx.beginPath();
+          ctx.ellipse(r.x, r.y, 12 + r.maxR * p, (12 + r.maxR * p) * 0.36, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        this._drawFallingFrostSwords(ctx);
+
+        for (const s of this.fxSlashes) {
+          const p = s.life / s.maxLife;
+          ctx.save();
+          ctx.translate(s.x, s.y);
+          ctx.rotate(s.angle);
+          ctx.scale(s.scale, s.scale);
+          ctx.globalAlpha = Math.min(1, p * 1.35);
+          ctx.strokeStyle = s.edgeColor;
+          ctx.lineWidth = 14 * p;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(-64, 18);
+          ctx.quadraticCurveTo(0, -28, 66, 12);
+          ctx.stroke();
+          ctx.strokeStyle = s.coreColor;
+          ctx.lineWidth = 6 * p;
+          ctx.beginPath();
+          ctx.moveTo(-58, 16);
+          ctx.quadraticCurveTo(0, -24, 62, 10);
+          ctx.stroke();
+          ctx.strokeStyle = '#F8F2E4';
+          ctx.lineWidth = 2.2 * p;
+          ctx.beginPath();
+          ctx.moveTo(-48, 13);
+          ctx.quadraticCurveTo(0, -20, 50, 8);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        for (const pt of this.fxParticles) {
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+          ctx.fillStyle = pt.color;
+          if (pt.shape === 'petal') {
+            ctx.translate(pt.x, pt.y);
+            ctx.rotate(this.time * 4 + pt.x * 0.05);
+            ctx.beginPath();
+            ctx.ellipse(0, 0, pt.size, pt.size * 0.55, 0, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        if (this.potAnim) {
+          this._drawCapturePotFX(ctx, w, h);
+        }
+
+        for (const t of this.fxTexts) {
+          ctx.save();
+          ctx.globalAlpha = Math.min(1, (t.life / t.maxLife) * 1.45);
+          ctx.font = '700 24px "Ma Shan Zheng", "Noto Serif TC", serif';
+          ctx.textAlign = 'center';
+          ctx.strokeStyle = '#F4ECD8';
+          ctx.lineWidth = 4.5;
+          ctx.strokeText(t.text, t.x, t.y);
+          ctx.fillStyle = t.color;
+          ctx.fillText(t.text, t.x, t.y);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      if (this.cutscene.isActive()) {
+        this.cutscene.render(ctx, w, h);
+      }
+      return;
+    }
+
+    // 2D 降級渲染路徑（若瀏覽器不支援 WebGL 時自動啟用）
     ctx.save();
 
     // FF7 風格動態戰鬥運鏡（平滑拉近特寫、微幅傾斜、震動）
